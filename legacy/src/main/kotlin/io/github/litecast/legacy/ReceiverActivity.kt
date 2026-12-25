@@ -420,13 +420,17 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
     private fun settings() {
         val s = service ?: return
         val flags = booleanArrayOf(s.prefs.getBoolean("boot", true), s.prefs.getBoolean("pin", false),
-            s.prefs.getBoolean("online_match_lyrics", false), s.prefs.getBoolean("dlna", true))
+            s.prefs.getBoolean("online_match_lyrics", false), s.prefs.getBoolean("dlna", true),
+            s.prefs.getBoolean("software_first", false))
         activeDialog = AlertDialog.Builder(this).setTitle("接收设置")
-            .setMultiChoiceItems(arrayOf("开机自动待命", "AirPlay 需要配对码", "在线歌词（发送曲目信息到歌词服务）", "允许 DLNA 投屏"), flags) { _, i, v -> flags[i] = v }
+            .setMultiChoiceItems(arrayOf("开机自动待命", "AirPlay 需要配对码", "在线歌词（发送曲目信息到歌词服务）", "允许 DLNA 投屏",
+                "镜像优先软件解码（默认自动切换，最高 1080p）"), flags) { _, i, v -> flags[i] = v }
             .setPositiveButton("保存") { _, _ ->
-                val restart = s.prefs.getBoolean("pin", false) != flags[1] || s.prefs.getBoolean("dlna", true) != flags[3]
+                val restart = s.prefs.getBoolean("pin", false) != flags[1] || s.prefs.getBoolean("dlna", true) != flags[3] ||
+                    s.prefs.getBoolean("software_first", false) != flags[4]
                 s.prefs.edit().putBoolean("boot", flags[0]).putBoolean("pin", flags[1])
-                    .putBoolean("online_match_lyrics", flags[2]).putBoolean("dlna", flags[3]).apply()
+                    .putBoolean("online_match_lyrics", flags[2]).putBoolean("dlna", flags[3])
+                    .putBoolean("software_first", flags[4]).apply()
                 if (restart) s.restart()
             }.setNegativeButton("取消", null).setNeutralButton("停止服务并退出") { _, _ ->
                 stopService(Intent(this, ReceiverService::class.java)); finish()

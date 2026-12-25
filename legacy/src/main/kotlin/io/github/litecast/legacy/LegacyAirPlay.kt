@@ -27,18 +27,37 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
     @Volatile private var videoId = 0L
     @Volatile private var volume = 0f
     private var audioId = 0L
+    // Matches the native packed AudioDebugData. Read on the serialized JNI worker,
+    // including the last counters before teardown for short bursts.
+    private val audioStats = java.nio.ByteBuffer.allocateDirect(64).order(java.nio.ByteOrder.nativeOrder())
+    private fun noteAudio(h: Long, stage: String) {
+        val b = audioStats
+        if (!Bridge.nativeServerAudioDebug(h, b)) return
+        ReceiverLog.event("audio.$stage queueMs=${b.getShort(0).toInt() and 65535} " +
+            "targetMs=${b.getShort(2).toInt() and 65535} trims=${b.getInt(4)} " +
+            "drops=${b.getInt(8)} fills=${b.getInt(12)} underruns=${b.getInt(16)} " +
+            "decodeUs=${b.getInt(20)}/${b.getInt(24)} xrun=${b.getInt(30)} errors=${b.getInt(34)}")
+    }
+    private val audioPoll = object : Runnable {
+        override fun run() {
+            if (closed || audioId == 0L) return
+            useHandle { noteAudio(it, "sample") }
+            owner.main.postDelayed(this, 1500)
+        }
+    }
     private var dacp: DacpController? = null
     private var pending: TrackInfo? = null
     private var pendingArt: android.graphics.Bitmap? = null
     private var handle = 0L
     private var mdns: UsbMdnsAdvertiser? = null
     private val profile = VideoProfile.read(owner.prefs)
-    private val decoder = MirrorDecoder(profile, { id, width, height, fps ->
+    private val decoder = MirrorDecoder(profile, owner.prefs.getBoolean("software_first", false), { id, width, height, fps, software ->
         ui {
             if (mirrorId == id && owner.mode == Mode.MIRROR) {
                 owner.videoSize = "${width}×${height}"
                 owner.videoAspect = width.toFloat() / height
                 owner.frameStamp = android.os.SystemClock.elapsedRealtime()
+                owner.softwareVideo = software
                 owner.outputFps = fps
                 owner.redraw()
             }
@@ -79,13 +98,14 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
                 Bridge.ensureLoaded()
                 ReceiverLog.nativePath()?.let(Bridge::nativeSetDiagnosticPath)
                 ReceiverLog.event("air.library.ready")
-                Bridge.nativeSetDefaultStreamValues(48000, 256)
+                Bridge.nativeSetDefaultStreamValues(44100, 512)
                 val name = owner.name
                 val path = File(owner.filesDir, "receiver.key").absolutePath
                 val h = Bridge.nativeInit(this, deviceId(), name, path, false, owner.prefs.getBoolean("pin", false))
                 check(h != 0L) { "AirPlay initialization failed" }
                 handle = h
-                Bridge.nativeServerAudioConfigure(h, 0, 95, 0, true, true, false, true, false)
+                // Leave enough time for old TV audio mixers to survive a display reconfiguration.
+                Bridge.nativeServerAudioConfigure(h, 120, 95, 2048, true, true, false, false, false)
                 Bridge.nativeSetH265Enabled(h, false)
                 Bridge.nativeSetCodecs(h, true, true)
                 Bridge.nativeSetHlsEnabled(h, true)
@@ -139,6 +159,7 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
     fun close() {
         ReceiverLog.event("air.close")
         closed = true
+        owner.main.removeCallbacks(audioPoll)
         dacp?.release()
         decoder.close()
         native.execute { destroy() }
@@ -150,6 +171,7 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
         mirrorId = 0
         videoId = 0
         audioId = 0
+        owner.main.removeCallbacks(audioPoll)
         useHandle { Bridge.nativeServerAudioStop(it); Bridge.nativeDisconnectClients(it) }
     }
     fun report(id: Long, pos: Long, duration: Long, rate: Float, ready: Boolean) {
@@ -189,7 +211,12 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
     }
     override fun onAudioFormat(ct: Int, spf: Int, usingScreen: Boolean, audioId: Long) {
         ReceiverLog.event("audio.format id=$audioId ct=$ct spf=$spf screen=$usingScreen mirror=$mirrorId")
-        ui { this.audioId = audioId; owner.pin = "" }
+        ui {
+            this.audioId = audioId
+            owner.pin = ""
+            owner.main.removeCallbacks(audioPoll)
+            owner.main.postDelayed(audioPoll, 500)
+        }
         useHandle {
             Bridge.nativeServerAudioFormat(it, ct, spf)
             val ok = Bridge.nativeServerAudioStart(it)
@@ -207,8 +234,8 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
     }
     override fun onAudioTeardown() {
         ReceiverLog.event("audio.teardown mirror=$mirrorId video=$videoId")
-        useHandle { Bridge.nativeServerAudioStop(it) }
-        ui { audioId = 0; pending = null; pendingArt = null; owner.airEnd(Mode.MUSIC) }
+        useHandle { noteAudio(it, "stop"); Bridge.nativeServerAudioStop(it) }
+        ui { owner.main.removeCallbacks(audioPoll); audioId = 0; pending = null; pendingArt = null; owner.airEnd(Mode.MUSIC) }
     }
     override fun onClientVolume(db: Float) {
         if (!db.isFinite()) return

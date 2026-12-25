@@ -19,15 +19,15 @@ case "$1" in
     make -j8 libcrypto.a
     ;;
   audio)
-    mkdir -p ff && cd ff
+    mkdir -p ff-av && cd ff-av
     if [ ! -f ffbuild/config.mak ]; then
       sh "$FFMPEG_SRC/configure" --target-os=android --arch=arm --cpu=armv7-a \
         --enable-cross-compile --host-cc="${HOSTCC:-cc}" --cc="$CC" --ar=llvm-ar --ranlib=llvm-ranlib \
-        --nm=llvm-nm --strip=llvm-strip --disable-asm --disable-x86asm --enable-pic \
+        --nm=llvm-nm --strip=llvm-strip --disable-x86asm --enable-runtime-cpudetect --enable-neon --enable-pic \
         --disable-all --enable-static --disable-shared --disable-debug --disable-network \
-        --disable-autodetect --disable-doc --enable-avcodec --enable-decoder=alac,aac
+        --disable-autodetect --disable-doc --enable-avcodec --enable-swscale --enable-decoder=alac,aac,h264
     fi
-    make -j8 libavcodec/libavcodec.a libavutil/libavutil.a
+    make -j8 libavcodec/libavcodec.a libswscale/libswscale.a libavutil/libavutil.a
     ;;
   *) exit 1 ;;
 esac

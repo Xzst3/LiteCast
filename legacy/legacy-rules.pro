@@ -5,3 +5,4 @@
 -keep class io.github.litecast.legacy.LegacyAirPlay { *; }
 -keep class io.github.litecast.legacy.ReceiverLog { *; }
 -keep class io.github.litecast.legacy.LegacyApplication { *; }
+-keep class io.github.litecast.legacy.SoftwareVideo { *; }

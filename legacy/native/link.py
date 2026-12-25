@@ -26,6 +26,9 @@ plist = out / "libplist"
 oboe = out / "oboe/prefab/modules/oboe"
 liboboe = oboe / "libs/android.armeabi-v7a/liboboe.so"
 libcpp = prebuilt / "sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so"
+# Refuse to produce an APK using a stale audio-only FFmpeg build.
+if "&ff_h264_decoder" not in (out/"ff-av/libavcodec/codec_list.c").read_text():
+    sys.exit("Reconfigure FFmpeg with the H.264 decoder before linking the receiver")
 obj = out / "obj"
 obj.mkdir(exist_ok=True)
 sources = [ux / (n + ".c") for n in """
@@ -43,9 +46,10 @@ libcnary/node libcnary/node_list
 sources += [cpp / n for n in (
     "android_dnssd_shim.c", "android_raop_callbacks.c", "android_jni_thread.c",
     "native_trace.c", "native_bridge.cpp", "audio_engine.cpp")]
+sources.append(root / "legacy/native/software_avc.cpp")
 includes = [cpp, ux, ux/"llhttp", ux/"playfair", plist/"include", plist/"src", plist/"libcnary/include",
             out/"ssl/include", args.openssl.resolve()/"include",
-            out/"ff", out/"ffmpeg", oboe/"include"]
+            out/"ff-av", out/"ffmpeg", oboe/"include"]
 flags = ["--target=armv7a-linux-androideabi16", "-march=armv7-a", "-mfpu=vfpv3-d16",
          "-fPIC", "-Os", "-ffunction-sections", "-fdata-sections", "-DANDROID", "-DNDEBUG",
          "-D__STDC_CONSTANT_MACROS", "-DPLIST_210", "-DTARGET_RT_LITTLE_ENDIAN=1",
@@ -75,8 +79,8 @@ if __name__ == "__main__":
     so = dest / "libairplay_native.so"
     sp.run([tool("clang++"), "--target=armv7a-linux-androideabi16", "-shared", "-nostdlib++",
             "-Wl,--no-undefined,--gc-sections,--exclude-libs,ALL,--hash-style=both,-soname,libairplay_native.so",
-            *objects, out/"ssl/libcrypto.a", out/"ff/libavcodec/libavcodec.a", out/"ff/libavutil/libavutil.a",
-            liboboe, libcpp, "-latomic", "-lm", "-ldl", "-llog", "-landroid", "-o", so], check=True)
+            *objects, out/"ssl/libcrypto.a", out/"ff-av/libavcodec/libavcodec.a", out/"ff-av/libavutil/libavutil.a",
+            liboboe, libcpp, "-latomic", "-lm", "-ldl", "-llog", "-landroid", "-lEGL", "-lGLESv2", "-o", so], check=True)
     for lib in (liboboe, libcpp):
         shutil.copyfile(lib, dest / lib.name)
     for binary in dest.glob("*.so"):

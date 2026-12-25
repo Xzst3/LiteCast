@@ -15,7 +15,8 @@ import java.util.concurrent.atomic.AtomicInteger
 @Suppress("DEPRECATION")
 internal class MirrorDecoder(
     private val profile: VideoProfile,
-    private val stats: (Long, Int, Int, Int) -> Unit,
+    private val preferSoftware: Boolean,
+    private val stats: (Long, Int, Int, Int, Boolean) -> Unit,
     private val failure: (Long, String) -> Unit
 ) {
     private val frameLimit = if (profile.height > 1080) 6 * 1024 * 1024 else 3 * 1024 * 1024
@@ -29,6 +30,18 @@ internal class MirrorDecoder(
     private val pending = AtomicInteger()
     private val health = MirrorHealth(pending, pendingBytes)
     private val gate = MirrorFrameGate(frameLimit)
+    private val history = AvcHistory(frameLimit)
+    private var software = 0L
+    private var softwareErrors = 0
+    private var firstUnanswered = 0L
+    private var withoutOutput = 0
+    private var lastPaint = 0L
+    private var wantRescue = false
+    private var attempted = false
+    private var rescuedSize: Pair<Int, Int>? = null
+    private var firstTimestamp = Long.MIN_VALUE
+    private var previousUs = -1L
+    @Volatile private var closing = false
     private var run = 0L
     private var target: Surface? = null
     private var width = profile.width
@@ -48,6 +61,8 @@ internal class MirrorDecoder(
         handler.post {
             release()
             health.end()
+            attempted = false
+            rescuedSize = null
             run = id
             health.begin(id)
             width = profile.width
@@ -60,6 +75,7 @@ internal class MirrorDecoder(
         handler.post {
             if (run != id || width == w && height == h) return@post
             ReceiverLog.event("mirror.resize id=$id old=${width}x$height new=${w}x$h")
+            attempted = false
             width = w
             height = h
             release()
@@ -70,36 +86,41 @@ internal class MirrorDecoder(
     fun surface(surface: Surface?) {
         handler.post {
             if (surface === target && surface?.isValid == true) return@post
-            if (decoder != null) { release(); gate.armGate() }
+            if (decoder != null || software != 0L) { release(); gate.armGate(); attempted = false }
             target = surface
             health.surface(surface?.isValid == true)
             startIfReady()
         }
     }
     fun data(id: Long, bytes: ByteArray, pts: Long) {
+        if (closing) return
         health.incoming(bytes.size)
-        if (bytes.isEmpty() || bytes.size > frameLimit) { health.drop(); return }
-        // Limit both the latency and heap cost of pending JNI callbacks on 32-bit devices.
+        if (bytes.isEmpty() || bytes.size > frameLimit) { dropped(); return }
+        // A format switch can briefly block OMX. Slow the dedicated mirror TCP receiver
+        // before dropping compressed reference frames. Never wait on the UI/audio threads.
+        if (pending.get() >= 32 || pendingBytes.get() + bytes.size > frameLimit * 2) {
+            val until = SystemClock.uptimeMillis() + 40
+            while (!closing && SystemClock.uptimeMillis() < until &&
+                (pending.get() >= 32 || pendingBytes.get() + bytes.size > frameLimit * 2)) {
+                SystemClock.sleep(2)
+            }
+            if (closing) return
+        }
         if (pendingBytes.addAndGet(bytes.size) > frameLimit * 2) {
             pendingBytes.addAndGet(-bytes.size)
-            health.drop()
+            dropped()
             return
         }
-        if (pending.incrementAndGet() > 16) {
+        if (pending.incrementAndGet() > 64) {
             pending.decrementAndGet()
             pendingBytes.addAndGet(-bytes.size)
-            health.drop()
+            dropped()
             return
         }
         if (!handler.post {
             try {
                 if (id != run || run == 0L) return@post
-                if (health.shouldRecover() && AvcHeaders.read(bytes) != null &&
-                    MirrorFrameGate.classifyAnnexB(bytes, false) and MirrorFrameGate.FLAG_IDR != 0) {
-                    ReceiverLog.event("mirror.recover id=$id fresh-parameter-sets")
-                    release()
-                    gate.armGate()
-                }
+                if (closing) return@post
                 if (!gate.offer(bytes, pts, false)) startIfReady()
                 else submit(bytes, pts)
             } catch (e: Exception) { failed(e) }
@@ -109,9 +130,14 @@ internal class MirrorDecoder(
             pendingBytes.addAndGet(-bytes.size)
         }
     }
+    private fun dropped() {
+        health.drop()
+        handler.post { history.gap() }
+    }
+
     private fun startIfReady() {
         val surface = target ?: return
-        if (!surface.isValid || run == 0L || decoder != null || gate.peekFirstKeyframeH265() == null) return
+        if (!surface.isValid || run == 0L || decoder != null || software != 0L || gate.peekFirstKeyframeH265() == null) return
         try {
             val frames = gate.openAndDrain()
             val headers = AvcHeaders.read(frames.first().data)
@@ -147,11 +173,21 @@ internal class MirrorDecoder(
             outHeight = height
             frameCount = 0
             since = SystemClock.elapsedRealtime()
+            if (!attempted && (preferSoftware || rescuedSize == (width to height)) && openSoftware(surface)) {
+                for (f in frames) feedSoftware(f.data, f.ptsNs, false)
+                return
+            }
             val codec = try { open(true) } catch (e: Exception) {
                 ReceiverLog.problem("codec.retry-without-hints id=$run", e)
                 release()
                 if (!surface.isValid) { gate.armGate(); return }
-                open(false)
+                try { open(false) } catch (last: Exception) {
+                    ReceiverLog.problem("codec.open-failed id=$run", last)
+                    release()
+                    if (attempted || !openSoftware(surface)) throw last
+                    for (f in frames) feedSoftware(f.data, f.ptsNs, false)
+                    return
+                }
             }
             health.step("codec.buffers")
             inputs = codec.inputBuffers
@@ -160,36 +196,145 @@ internal class MirrorDecoder(
                 "inputBuffers=${inputs?.size} csdBytes=$skip")
             for (frame in frames) {
                 if (frame.data.size > skip) submit(frame.data, frame.ptsNs, skip)
+                else history.keep(frame.data, frame.ptsNs)
                 skip = 0
             }
-            handler.post(drain)
+            if (decoder === codec) handler.post(drain)
         } catch (e: Exception) {
             if (surface.isValid) failed(e) else { release(); gate.armGate() }
         }
     }
+    private fun canUseSoftware() =
+        width <= 2048 && height <= 2048 && width * height <= 2048 * 1152
+
+    private fun openSoftware(surface: Surface): Boolean {
+        if (!canUseSoftware() || !surface.isValid) return false
+        health.step("codec.software-open")
+        software = SoftwareVideo.open(surface)
+        if (software == 0L) {
+            ReceiverLog.event("software.open-failed id=$run")
+            return false
+        }
+        health.codec(true)
+        since = SystemClock.elapsedRealtime()
+        lastPaint = 0
+        frameCount = 0
+        softwareErrors = 0
+        stats(run, width, height, 0, true)
+        ReceiverLog.event("software.ready id=$run size=${width}x$height")
+        return true
+    }
+
+    private fun feedSoftware(data: ByteArray, pts: Long, preroll: Boolean) {
+        if (software == 0L || target?.isValid != true) return
+        val depth = pending.get()
+        val now = SystemClock.uptimeMillis()
+        // Do not paint stale replay frames. Limit GPU work under pressure while keeping
+        // the reference frames that later P frames depend on.
+        val paint = !preroll && (depth <= 3 || now - lastPaint >= 32)
+        health.step("codec.software-feed")
+        val result = SoftwareVideo.feed(software, data, pts / 1000, paint, depth > 12 || preroll)
+        health.step("software")
+        when {
+            result >= 0 -> {
+                softwareErrors = 0
+                if (!preroll) health.input()
+                if (result > 0) rendered()
+            }
+            result == -2 && ++softwareErrors <= 6 ->
+                ReceiverLog.event("software.packet-error id=$run count=$softwareErrors")
+            else -> {
+                ReceiverLog.event("software.error id=$run code=$result")
+                throw IllegalStateException("Software decoder error")
+            }
+        }
+    }
+
+    /** This is executed on the decoder thread only. The triggering input is already in history. */
+    private fun rescue(reason: String): Boolean {
+        val surface = target ?: return false
+        if (software != 0L || !canUseSoftware() || !surface.isValid || attempted) return false
+        if (!history.ready) {
+            if (!wantRescue) ReceiverLog.event("codec.wait-for-idr id=$run reason=$reason")
+            wantRescue = true
+            return false
+        }
+        attempted = true
+        wantRescue = false
+        val replay = history.take()
+        ReceiverLog.event("codec.recover id=$run reason=$reason frames=${replay.size} " +
+            "queuedWithoutOutput=$withoutOutput pending=${pending.get()}")
+        release()
+        if (openSoftware(surface)) {
+            rescuedSize = width to height
+            for (i in replay.indices) {
+                if (closing || !surface.isValid) break
+                val f = replay[i]
+                feedSoftware(f.data, f.ptsNs, i != replay.lastIndex)
+            }
+            ReceiverLog.event("software.replayed id=$run durationMs=${SystemClock.elapsedRealtime() - since}")
+        } else {
+            // Only one retry in a given format. A failed EGL setup must not leave the
+            // surface without a producer. Rebuild the codec from the same sync boundary.
+            gate.armGate()
+            for (f in replay) gate.offer(f.data, f.ptsNs, false)
+            startIfReady()
+        }
+        return true
+    }
+
+    private fun rendered() {
+        lastPaint = SystemClock.uptimeMillis()
+        health.output()
+        ++frameCount
+        val now = SystemClock.elapsedRealtime()
+        val elapsed = now - since
+        if (elapsed >= 1000) {
+            stats(run, outWidth, outHeight, ((frameCount * 1000L + elapsed / 2) / elapsed).toInt(), software != 0L)
+            frameCount = 0
+            since = now
+        }
+    }
+
     private fun submit(bytes: ByteArray, pts: Long, offset: Int = 0) {
+        if (software != 0L) { feedSoftware(bytes, pts, false); return }
         val codec = decoder ?: return
+        val sync = history.keep(bytes, pts)
+        if (wantRescue && sync && rescue("sync-arrived")) return
         health.step("codec.dequeue-input")
         var idx = codec.dequeueInputBuffer(0)
-        for (i in 0..5) {
-            if (idx >= 0) break
-            output(4000)
+        val deadline = SystemClock.uptimeMillis() + 420
+        while (idx < 0 && !closing && SystemClock.uptimeMillis() < deadline) {
+            output(2000)
             health.step("codec.dequeue-input")
             idx = codec.dequeueInputBuffer(4000)
         }
-        if (idx < 0) { health.starved(); health.step("input-timeout"); return }
+        if (idx < 0) {
+            if (closing || rescue("input-timeout")) return
+            health.starved()
+            health.step("input-timeout")
+            return
+        }
         val input = requireNotNull(inputs)[idx]
         input.clear()
         val size = bytes.size - offset
         if (input.remaining() < size) {
             ReceiverLog.event("codec.input-too-large capacity=${input.remaining()} required=$size")
+            if (rescue("input-capacity")) return
             throw IllegalStateException("Frame too large")
         }
         input.put(bytes, offset, size)
         health.step("codec.queue-input")
-        codec.queueInputBuffer(idx, 0, size, pts / 1000, 0)
+        // Keep Android 4.x vendor timestamps small, monotonic and local to this format.
+        if (firstTimestamp == Long.MIN_VALUE) firstTimestamp = pts
+        previousUs = maxOf(previousUs + 1, (pts - firstTimestamp) / 1000L)
+        codec.queueInputBuffer(idx, 0, size, previousUs, if (sync) MediaCodec.BUFFER_FLAG_SYNC_FRAME else 0)
         health.input()
+        if (withoutOutput++ == 0) firstUnanswered = SystemClock.uptimeMillis()
         output(0)
+        if (withoutOutput >= 18 && SystemClock.uptimeMillis() - firstUnanswered >= 700) {
+            rescue("input-without-output")
+        }
     }
     private fun output(waitUs: Long) {
         val codec = decoder ?: return
@@ -209,25 +354,20 @@ internal class MirrorDecoder(
                 outWidth = span(MediaFormat.KEY_WIDTH, "crop-left", "crop-right").coerceAtLeast(1)
                 outHeight = span(MediaFormat.KEY_HEIGHT, "crop-top", "crop-bottom").coerceAtLeast(1)
                 ReceiverLog.event("codec.format id=$run size=${outWidth}x$outHeight")
-                stats(run, outWidth, outHeight, 0)
+                stats(run, outWidth, outHeight, 0, false)
             }
             if (i >= 0) {
-                val render = target?.isValid == true && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
+                val picture = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
+                if (picture) {
+                    withoutOutput = 0
+                    wantRescue = false
+                }
+                val render = target?.isValid == true && picture &&
+                    (pending.get() < 5 || SystemClock.uptimeMillis() - lastPaint >= 24)
                 health.step("codec.release-output")
                 codec.releaseOutputBuffer(i, render)
                 health.step("streaming")
-                if (render) {
-                    health.output()
-                    ++frameCount
-                    val now = SystemClock.elapsedRealtime()
-                    val elapsed = now - since
-                    if (elapsed >= 1000) {
-                        // Frames delivered to Surface, not a measurement of panel refresh.
-                        stats(run, outWidth, outHeight, ((frameCount * 1000L + elapsed / 2) / elapsed).toInt())
-                        frameCount = 0
-                        since = now
-                    }
-                }
+                if (render) rendered()
             }
         }
     }
@@ -251,6 +391,16 @@ internal class MirrorDecoder(
     }
     private fun release() {
         handler.removeCallbacks(drain)
+        history.clear()
+        withoutOutput = 0
+        wantRescue = false
+        firstTimestamp = Long.MIN_VALUE
+        previousUs = -1L
+        if (software != 0L) {
+            health.step("codec.software-close")
+            SoftwareVideo.close(software)
+            software = 0
+        }
         val codec = decoder
         decoder = null
         inputs = null
@@ -266,6 +416,7 @@ internal class MirrorDecoder(
         health.step("await-keyframe")
     }
     fun close() {
+        closing = true
         handler.post { release(); target = null; gate.beginTeardown(); health.end(); thread.quit() }
     }
 }

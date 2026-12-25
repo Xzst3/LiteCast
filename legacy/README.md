@@ -5,13 +5,21 @@
 | 范围 | 实现情况 |
 | --- | --- |
 | 系统 | Android 4.3 为首要目标，最低 Android 4.1（API 16）。只构建 32 位 ARMv7，不支持 Android 4.0、x86 或纯 64 位设备。 |
-| 镜像 | AirPlay H.264，复用 UxPlay、原版帧门控和原生音频。用 Java MediaCodec 直接向 SurfaceView 输出，保留画面比例和黑边。 |
+| 镜像 | AirPlay H.264，复用 UxPlay、原版帧门控和原生音频。默认用 Java MediaCodec 直接向 SurfaceView 输出。支持 FFmpeg H.264 软解和 OpenGL ES 2.0 显示，保留画面比例和黑边。 |
 | 音视频 | DLNA、AirPlay URL 点播、HLS、DASH，按片源选择视频轨、音轨和文字字幕。DLNA 解析失败时有限探测格式，网络超时后间隔 1、2、4 秒尝试恢复。 |
 | 音乐 | AAC、ALAC 走原版 FFmpeg 软解，Oboe 输出。曲名、封面、进度、当前行歌词及发送端提供的 DACP 控制。在线歌词默认关闭，打开后会向歌词服务发送歌曲信息。 |
 | 电视操作 | 原生 View 重建首页和播放层。支持改名、PIN、DLNA 开关、重新连接、开机待命及停止服务。 |
 | 当前边界 | Windows 已编译调试包，未安装或运行，未确认任何机型的兼容性或持续帧率。未移植完整 Compose 设置、原版反馈流程、定时保活、原版多行歌词布局、HEVC 镜像和新版图形管线。 |
 
-## 0.3.7-legacy.2 本地诊断
+## 镜像解码和声音
+
+默认仍请求 1080p60。镜像时按确定或上键可查看解码方式、画面尺寸和实际送显计数。系统解码无输出时，应用保留当前格式的 SPS、PPS 和最近一组从关键帧开始的连续压缩帧，用于恢复解码。缓存仅在内存中，设有字节和帧数上限。切换尺寸、丢包或断开后不回放残缺的序列。
+
+- 已向系统解码器连续提交至少 18 帧、超过 700 毫秒没有新画面，或输入缓冲区持续不可用时，尝试交给 FFmpeg。若暂时没有完整的参考帧序列，会等待下一个可用的关键帧。单次恢复失败后避免反复重启解码器。
+- 「设置 → 镜像优先软件解码」默认关闭。软解适合最高 1080p 档，CPU 或 GPU 性能不足时实际帧率可能降低。1440p 和 2160p 仍使用系统解码。画面恢复涉及的诊断事件包括 `codec.recover`、`codec.wait-for-idr`、`software.ready` 和 `software.replayed`。
+- 旧版接收端采用 120 毫秒的音频预缓冲，向 OpenSL ES 请求 2048 帧输出队列。实际值由设备决定。相比低延迟配置，声音可能稍晚。报告中的 `audio.sample` 和 `audio.stop` 记录队列深度、裁剪、跳包、填充、缓冲耗尽、输出异常和解码错误等计数。部分系统不提供输出异常计数。
+
+## 本地诊断
 
 打开首页的「日志与缓存」可看到电视上的实际目录。通常是 `/sdcard/Android/data/io.github.litecast.legacy/files/logs/`，部分系统显示为 `/storage/emulated/0/Android/data/io.github.litecast.legacy/files/logs/`。Android 4.1 至 4.3 需要存储写权限，安装时可能出现这个提示。外部存储不可用时先写入应用内部 `files/logs`，挂载后可再生成报告。
 
@@ -47,7 +55,7 @@ gradle -p legacy assembleDebug
 ```
 
 - `native/stage.py` 从锁定的 Git 提交准备子模块源码快照，在构建目录中应用主应用的 UxPlay 补丁。
-- `native/build.sh` 下载并核对 OpenSSL 3.4.4 与 Oboe 1.9.3 的 SHA-256，只取 Oboe 的 ARMv7 Prefab 库和头文件。`dependencies.sh` 编译 libcrypto 和 FFmpeg AAC/ALAC。`link.py` 生成 API 16 的原生动态库。
+- `native/build.sh` 下载并核对 OpenSSL 3.4.4 与 Oboe 1.9.3 的 SHA-256，只取 Oboe 的 ARMv7 Prefab 库和头文件。`dependencies.sh` 编译 libcrypto 和 FFmpeg AAC/ALAC/H.264。`link.py` 生成 API 16 的原生动态库。
 - 修改原生代码后重新执行原生构建。更换 NDK、子模块或补丁后先清理该工程的 `legacy/build/native` 再重新生成。仅改界面时直接执行最后一条 Gradle 命令。Gradle 的 clean 也会清掉原生库。
 - 产物位于 `legacy/build/outputs/apk/debug/LiteCastLegacy-debug.apk`。调试签名仅用于开发。源码、授权和第三方版权信息沿用主项目及各依赖的许可证。
 

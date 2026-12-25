@@ -22,7 +22,6 @@ internal class MirrorHealth(private val depth: AtomicInteger, private val bytes:
     @Volatile private var surface = false
     @Volatile private var codec = false
     @Volatile private var start = 0L
-    @Volatile private var recover = false
     private var reportAt = 0L
     private var lastCause = ""
     private var lastDump = 0L
@@ -30,7 +29,6 @@ internal class MirrorHealth(private val depth: AtomicInteger, private val bytes:
     private var lastRendered = 0
     private var noOutputSince = 0L
     private var lastQuietDump = 0L
-    private var nextRetry = 0L
     private var tracked = 0L
 
     fun begin(id: Long) {
@@ -38,7 +36,6 @@ internal class MirrorHealth(private val depth: AtomicInteger, private val bytes:
         rxAt = 0; sentAt = 0; outAt = 0
         submitted = 0; rendered = 0; busy = 0
         received.set(0); dropped.set(0); traffic.set(0)
-        recover = false
         session = id
         step("await-keyframe")
         ReceiverLog.observe(this)
@@ -51,7 +48,7 @@ internal class MirrorHealth(private val depth: AtomicInteger, private val bytes:
     }
     fun step(value: String) { stageAt = SystemClock.uptimeMillis(); stage = value }
     fun surface(ready: Boolean) { surface = ready; ReceiverLog.event("mirror.surface ready=$ready") }
-    fun codec(ready: Boolean) { codec = ready; recover = false }
+    fun codec(ready: Boolean) { codec = ready }
     fun incoming(size: Int) {
         rxAt = SystemClock.uptimeMillis()
         received.incrementAndGet()
@@ -63,10 +60,8 @@ internal class MirrorHealth(private val depth: AtomicInteger, private val bytes:
     fun output() {
         rendered++
         outAt = SystemClock.uptimeMillis()
-        recover = false
         if (rendered == 1) ReceiverLog.event("mirror.first-output id=$session afterMs=${outAt - start}")
     }
-    fun shouldRecover() = recover && codec
     private fun age(now: Long, at: Long) = if (at == 0L) -1 else (now - at).coerceAtLeast(0)
     private fun summary(now: Long) =
         "id=$session stage=$stage stageMs=${age(now, stageAt)} surface=$surface codec=$codec " +
@@ -81,7 +76,7 @@ internal class MirrorHealth(private val depth: AtomicInteger, private val bytes:
         if (tracked != start) {
             tracked = start
             lastCause = ""
-            noOutputSince = 0; reportAt = 0; nextRetry = 0; lastDump = 0; lastQuietDump = 0
+            noOutputSince = 0; reportAt = 0; lastDump = 0; lastQuietDump = 0
             lastReceived = 0; lastRendered = 0
         }
         val count = received.get()
@@ -97,11 +92,6 @@ internal class MirrorHealth(private val depth: AtomicInteger, private val bytes:
             !surface && now - start > 3000 -> "no-surface"
             now - maxOf(rxAt, start) > 4000 -> "source-quiet"
             else -> "active"
-        }
-        if (stalled && codec && now >= nextRetry) {
-            // An incoming IDR with fresh SPS/PPS is the safe place for a single restart.
-            recover = true
-            nextRetry = now + 15000
         }
         if (cause != lastCause || now - reportAt >= (if (cause == "source-quiet") 30000 else 5000) ||
             (now - start < 5000 && now > reportAt)) {

@@ -67,14 +67,16 @@ internal class ReceiverService : Service(), AvTransport.Host {
     var pin = ""
     var videoAspect = 16f / 9
     var videoSize = ""
+    var softwareVideo = false
     var outputFps = 0
     var frameStamp = 0L
     var subtitle = ""
     val videoInfo: String get() {
         if (videoSize.isEmpty()) return ""
         if (mode == Mode.MIRROR) {
+            val decoder = if (softwareVideo) "FFmpeg 软解" else "系统解码"
             return if (outputFps > 0 && SystemClock.elapsedRealtime() - frameStamp < 2200)
-                "$videoSize  ·  解码输出 $outputFps fps" else videoSize
+                "$videoSize  ·  $decoder  ·  $outputFps fps" else "$videoSize  ·  $decoder"
         }
         val rate = player?.videoFormat?.frameRate ?: -1f
         return if (rate.isFinite() && rate > 0) "$videoSize  ·  片源 ${(rate + 0.5f).toInt()} fps" else videoSize
@@ -519,6 +521,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
         if (mode == Mode.MIRROR) air?.surface(null)
         videoAspect = 16f / 9
         videoSize = ""
+        softwareVideo = false
         outputFps = 0
         frameStamp = 0
         subtitle = ""

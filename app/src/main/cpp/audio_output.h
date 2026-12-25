@@ -153,8 +153,25 @@ private:
             // media use case may have better quality and lower power
             b.setPerformanceMode(oboe::PerformanceMode::PowerSaving)->setUsage(oboe::Usage::Media);
         }
+#if defined(__ANDROID__) && __ANDROID_API__ < 21
+        // On Jelly Bean the OpenSL ES queue capacity is established at open time.
+        // Request the actual PCM rate and let the mixer handle hardware conversion.
+        b.setAudioApi(oboe::AudioApi::OpenSLES)
+            ->setPerformanceMode(oboe::PerformanceMode::None)
+            ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::None)
+            ->setBufferCapacityInFrames(mOboeBufferFrames > 0 ? mOboeBufferFrames : 2048)
+            ->setFramesPerDataCallback(512);
+#endif
         litecast_trace("audio.output.open.begin");
         oboe::Result r = b.openStream(mStream);
+#if defined(__ANDROID__) && __ANDROID_API__ < 21
+        if (r != oboe::Result::OK) {
+            litecast_trace("audio.output.retry-conversion");
+            b.setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
+                ->setFramesPerDataCallback(0)->setBufferCapacityInFrames(0);
+            r = b.openStream(mStream);
+        }
+#endif
         if (r != oboe::Result::OK) {
             mLog->error("Failed to open Oboe stream: %s", oboe::convertToText(r));
             return false;
