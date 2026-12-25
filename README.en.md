@@ -10,50 +10,46 @@
 
 </div>
 
-We adapted [LiteCast 0.3.7](https://github.com/Jaqennn/LiteCast) for a **Letv X3-43 running Android 4.3**. This edition lowers the minimum Android version from 5.0 to **4.1 (API 16)** and rebuilds the TV home screen and player with native Android views.
+This edition adapts [LiteCast](https://github.com/Jaqennn/LiteCast) for older TVs and set-top boxes. It requires **Android 4.1 (API 16) or later** and **32-bit ARMv7 app support**. Android 4.0, x86 and 64-bit-only devices are unsupported.
 
-The APK requires **32-bit ARMv7 app support** (`armeabi-v7a`). Android 4.1 and 4.2 still need device testing. Android 4.0, x86 and 64-bit-only devices are unsupported.
+## Letv X3-43 running Android 4.3
 
-## What worked on the Letv X3-43
+**For Bilibili videos, use the TV button in the player.** The TV plays the stream directly over DLNA. To show your iPhone home screen or walk someone through an app, use Screen Mirroring in Control Center.
 
-**For Bilibili videos, use the TV button in the player.** The TV then plays the stream directly over DLNA. For photos, the iPhone home screen or a live walkthrough, use Screen Mirroring in Control Center.
-
-| Use case | Observed on Android 4.3 |
+| Use case | What we observed |
 | --- | --- |
-| Startup | The screen stayed black for a while on first launch, then the home screen appeared. The next launch was much faster. |
-| iPhone home screen | Connected successfully. Navigation and screen updates looked normal. |
-| Mirroring Bilibili video | Earlier builds froze and produced choppy audio. In `legacy.4`, playback continued and audio sounded normal. Landscape video still dropped frames at both 1080p60 and 1080p30 settings. |
-| Bilibili's TV button | Both sessions used DLNA and received a 1280 × 720 stream. Playback was smoother than mirroring. Other sources may offer different resolutions. |
+| Startup | The screen stayed black for a while on first launch. The home screen appeared much faster the next time. |
+| iPhone home screen | The TV connected and followed navigation normally. |
+| Mirroring Bilibili video | Audio played smoothly, but landscape video dropped frames at both 1080p30 and 1080p60. |
+| Bilibili's TV button | Both sessions received a 720p stream and played more smoothly than mirroring. Other sources may offer different resolutions. |
 
-These observations come from device reports and logs for `legacy.4` and earlier builds. **The new frame pacing and software rendering changes in 1.0.0 still need verification on this TV.**
+These observations predate the release. The frame pacing and software decoding changes in 1.0.0 still need verification on this TV. We have no device reports for Android 4.1 or 4.2 yet.
 
-## Changes for Android 4.x
+## Changes for older TVs
 
 - **Mirroring requests 1080p60 by default.** Choose 720p, 1080p, 1440p or 2160p at 30 or 60 fps under 画质. Actual frame rates depend on the sender, network and TV.
-- **Landscape smoothing** spaces out bursts of frames using video timestamps during hardware decoding. Turn off 平滑横屏镜像 under 设置 if you prefer lower latency.
-- **FFmpeg software decoding** can take over if the system decoder stops producing frames. Enable 镜像优先软件解码 under 设置 to try software decoding first, up to 1080p.
-- **Live playback details** show the decoder, resolution and frame rate sent to the display surface. Press OK or Up on the remote while mirroring.
-- **Audio buffering** uses a 120 ms target to reduce interruptions on older devices.
+- **Landscape smoothing** uses video timestamps to space out frames during hardware decoding. Turn off 平滑横屏镜像 under 设置 if you prefer lower latency.
+- **FFmpeg software decoding** can take over if the hardware decoder stops producing frames. Enable 镜像优先软件解码 under 设置 to try software decoding first, up to 1080p.
+- **Audio buffering** uses a 120 ms target to reduce interruptions.
+- **Playback details** show the decoder, resolution and frame rate sent to the display. Press OK or Up while mirroring to view them.
 - **Local diagnostics** record startup, decoding, frame timing and crashes. You can export a report or clear logs and cached lyrics separately.
 
 ## Install and cast
 
-1. Copy the [APK](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.0.0/LiteCast-Legacy-1.0.0-armv7.apk) to a USB drive and open it in the TV's file manager. You can install over this fork's `legacy.2` through `legacy.4` builds and keep your settings.
-2. Connect the TV and phone to the same local network. Open **轻投 · 兼容版** on the TV.
-3. Choose **轻投** in your video app's cast menu or in iPhone Screen Mirroring. AirPlay video and music are also supported, including album art, track titles and the current lyric line.
+1. Copy the [APK](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.0.0/LiteCast-Legacy-1.0.0-armv7.apk) to a USB drive, plug it into the TV and open the file in the TV's file manager.
+2. Connect the phone and TV to the same local network and open **轻投 · 兼容版** on the TV.
+3. Choose **轻投** in your video app's cast menu or in iPhone Screen Mirroring. LiteCast also receives AirPlay video and music. During music playback, it can show album art, track titles and the current lyric line.
 
 <details>
-<summary>How to capture a mirroring problem</summary>
+<summary>How do I capture a mirroring problem?</summary>
 
-Press Menu on the remote when the problem occurs. End mirroring and select 日志与缓存 → 生成报告. The report stays on the TV until you choose to share it.
-
-Look for `litecast_report.txt` in the directory shown in the app, usually `/sdcard/Android/data/io.github.litecast.legacy/files/logs/`.
+Press Menu on the remote when the problem occurs. End mirroring, choose 日志与缓存 → 生成报告 and follow the on-screen path to `litecast_report.txt`. The app never uploads the report automatically.
 
 </details>
 
 ## Interface preview
 
-These screenshots come from the original LiteCast app. The Android 4.x edition has different menus, playback controls and lyrics layout. Video quality shown here is illustrative.
+These screenshots come from the original LiteCast app. This edition uses different menus, playback controls and lyrics layout.
 
 | Home | Video | Music and lyrics |
 | --- | --- | --- |
@@ -61,6 +57,4 @@ These screenshots come from the original LiteCast app. The Android 4.x edition h
 
 ---
 
-The standalone Android 4.x project and build instructions are in [`legacy/` on the `compat/android-4x` branch](https://github.com/Xzst3/LiteCast/tree/compat/android-4x/legacy). The `main` branch retains the original app code.
-
-[Changelog](https://github.com/Xzst3/LiteCast/blob/compat/android-4x/CHANGELOG.md) · [Upstream Jaqennn/LiteCast](https://github.com/Jaqennn/LiteCast) · [GPL-3.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Android 4.x source and build guide](https://github.com/Xzst3/LiteCast/tree/compat/android-4x/legacy) · [Changelog](CHANGELOG.md) · [Upstream project](https://github.com/Jaqennn/LiteCast) · [GPL-3.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
