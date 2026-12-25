@@ -1,0 +1,7 @@
+-dontobfuscate
+-dontoptimize
+-keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod
+-keep class io.github.jqssun.airplay.bridge.** { *; }
+-keep class io.github.litecast.legacy.LegacyAirPlay { *; }
+-keep class io.github.litecast.legacy.ReceiverLog { *; }
+-keep class io.github.litecast.legacy.LegacyApplication { *; }

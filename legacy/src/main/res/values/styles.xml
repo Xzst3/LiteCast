@@ -1,0 +1,6 @@
+<resources>
+    <style name="ReceiverTheme" parent="@android:style/Theme.Holo.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/receiver_start</item>
+        <item name="android:windowDisablePreview">false</item>
+    </style>
+</resources>

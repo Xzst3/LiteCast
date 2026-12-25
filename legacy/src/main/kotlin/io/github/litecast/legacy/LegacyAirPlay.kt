@@ -21,7 +21,7 @@ import kotlin.math.pow
 /** Serialize native handles across network changes. No JNI callback waits on the main thread. */
 internal class LegacyAirPlay(private val owner: ReceiverService, private val link: Link) :
     RaopCallbackHandler, LogListener {
-    companion object { private val native = Executors.newSingleThreadExecutor() }
+    companion object { private val native = Executors.newSingleThreadExecutor { Thread(it, "LiteCast-AirPlay") } }
     @Volatile private var closed = false
     @Volatile private var mirrorId = 0L
     @Volatile private var videoId = 0L
@@ -72,10 +72,13 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
         native.execute {
             if (closed) return@execute
             try {
+                ReceiverLog.event("air.init size=${profile.width}x${profile.height} fps=${profile.fps}")
                 // Older Android linkers may not resolve dependent libraries from the APK directory.
                 System.loadLibrary("c++_shared")
                 System.loadLibrary("oboe")
                 Bridge.ensureLoaded()
+                ReceiverLog.nativePath()?.let(Bridge::nativeSetDiagnosticPath)
+                ReceiverLog.event("air.library.ready")
                 Bridge.nativeSetDefaultStreamValues(48000, 256)
                 val name = owner.name
                 val path = File(owner.filesDir, "receiver.key").absolutePath
@@ -93,6 +96,7 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
                 Bridge.nativeSetDisplaySize(h, profile.width, profile.height, profile.fps)
                 val port = Bridge.nativeStart(h, 7000).takeIf { it > 0 } ?: Bridge.nativeStart(h, 0)
                 check(port > 0) { "No port" }
+                ReceiverLog.event("air.server.ready")
                 val services = listOf(
                     MdnsService(checkNotNull(Bridge.nativeGetRaopServiceName(h)), "_raop._tcp", port,
                         checkNotNull(Bridge.nativeGetRaopTxtRecords(h))),
@@ -102,6 +106,7 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
                 if (closed) return@execute
                 mdns = UsbMdnsAdvertiser(services, link.name) { _, ip ->
                     if (!closed) {
+                        ReceiverLog.event("air.discovery ready=${ip != null}")
                         owner.airReady = ip != null
                         owner.airState = if (ip != null) "已就绪" else "等待组播网络"
                         owner.redraw()
@@ -109,6 +114,7 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
                 }.also { it.start() }
                 ui { if (!owner.airReady) owner.airState = "正在广播"; owner.redraw() }
             } catch (error: Throwable) {
+                ReceiverLog.problem("air.init.failed", error)
                 destroy()
                 android.util.Log.e("LiteCast", "AirPlay initialization", error)
                 ui {
@@ -131,6 +137,7 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
         }
     }
     fun close() {
+        ReceiverLog.event("air.close")
         closed = true
         dacp?.release()
         decoder.close()
@@ -138,6 +145,7 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
     }
     fun surface(value: Surface?) = decoder.surface(value)
     fun disconnect() {
+        ReceiverLog.event("air.disconnect mirror=$mirrorId video=$videoId")
         decoder.end(mirrorId)
         mirrorId = 0
         videoId = 0
@@ -153,6 +161,7 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
 
     override fun onMirrorRunning(running: Boolean, runId: Long) {
         if (closed) return
+        ReceiverLog.event("air.mirror running=$running id=$runId previous=$mirrorId video=$videoId")
         if (!running) {
             if (runId != mirrorId) return
             decoder.end(runId)
@@ -165,23 +174,30 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
         decoder.begin(runId)
         ui { if (runId == mirrorId) owner.airStream(Mode.MIRROR) }
     }
-    override fun onMirrorError(runId: Long, reason: Int) = onMirrorRunning(false, runId)
+    override fun onMirrorError(runId: Long, reason: Int) {
+        ReceiverLog.event("air.mirror.error id=$runId reason=$reason")
+        onMirrorRunning(false, runId)
+    }
     override fun onVideoData(data: ByteArray, ntpTimeNs: Long, isH265: Boolean, runId: Long) {
         if (!closed && !isH265 && runId == mirrorId && runId != 0L) decoder.data(runId, data, ntpTimeNs)
     }
     override fun onVideoSize(srcW: Float, srcH: Float, w: Float, h: Float, runId: Long) {
         if (closed || runId != mirrorId || w !in 16f..4096f || h !in 16f..4096f) return
+        ReceiverLog.event("air.size id=$runId source=${srcW}x$srcH stream=${w}x$h")
         decoder.size(runId, w.toInt(), h.toInt())
         ui { if (runId == mirrorId) { owner.videoAspect = w / h; owner.videoSize = ""; owner.redraw() } }
     }
     override fun onAudioFormat(ct: Int, spf: Int, usingScreen: Boolean, audioId: Long) {
+        ReceiverLog.event("audio.format id=$audioId ct=$ct spf=$spf screen=$usingScreen mirror=$mirrorId")
         ui { this.audioId = audioId; owner.pin = "" }
         useHandle {
             Bridge.nativeServerAudioFormat(it, ct, spf)
-            Bridge.nativeServerAudioStart(it)
+            val ok = Bridge.nativeServerAudioStart(it)
+            ReceiverLog.event("audio.start id=$audioId ok=$ok")
         }
     }
     override fun onAudioDataStarted(audioId: Long) = ui {
+        ReceiverLog.event("audio.data id=$audioId mirror=$mirrorId video=$videoId")
         if (this.audioId == audioId && mirrorId == 0L && videoId == 0L) {
             owner.airStream(Mode.MUSIC)
             pending?.let(owner::track)
@@ -190,6 +206,7 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
         }
     }
     override fun onAudioTeardown() {
+        ReceiverLog.event("audio.teardown mirror=$mirrorId video=$videoId")
         useHandle { Bridge.nativeServerAudioStop(it) }
         ui { audioId = 0; pending = null; pendingArt = null; owner.airEnd(Mode.MUSIC) }
     }
@@ -224,8 +241,12 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
         }
     }
     override fun onDisplayPin(pin: String) = ui { owner.pin = pin; owner.foreground() }
-    override fun onVideoPreparing(playId: Long) { if (playId > videoId && playId > mirrorId) videoId = playId }
+    override fun onVideoPreparing(playId: Long) {
+        ReceiverLog.event("air.url.prepare id=$playId mirror=$mirrorId")
+        if (playId > videoId && playId > mirrorId) videoId = playId
+    }
     override fun onVideoPlay(location: String, startPositionSeconds: Float, playId: Long) {
+        ReceiverLog.event("air.url.play id=$playId mirror=$mirrorId")
         if (playId < videoId || playId <= mirrorId) return
         val target = runCatching { URI(location) }.getOrNull()
         if (target == null || target.scheme?.lowercase() !in listOf("http", "https") ||
@@ -240,13 +261,14 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
     override fun onVideoScrub(positionSeconds: Float) = ui { owner.airSeek((positionSeconds * 1000).toLong()) }
     override fun onVideoRate(rate: Float) = ui { if (rate.isFinite()) owner.airRate(rate) }
     override fun onVideoStop(playId: Long) = ui {
+        ReceiverLog.event("air.url.stop id=$playId")
         if (playId == videoId) { videoId = 0; owner.airEnd(Mode.VIDEO, playId) }
     }
     override fun onVideoSessionPoll() = Unit
     override fun onSenderReplaced() = ui { owner.pin = "" }
-    override fun onConnectionInit() = Unit
-    override fun onConnectionDestroy() = Unit
-    override fun onConnectionReset(reason: Int) = Unit
+    override fun onConnectionInit() = ReceiverLog.event("air.connection.open")
+    override fun onConnectionDestroy() = ReceiverLog.event("air.connection.close")
+    override fun onConnectionReset(reason: Int) = ReceiverLog.event("air.connection.reset reason=$reason")
     override fun onDacpId(dacpId: String, activeRemote: String) = ui {
         val control = dacp ?: runCatching { DacpController(owner) }.getOrNull()?.also { dacp = it }
         control?.update(dacpId, activeRemote)

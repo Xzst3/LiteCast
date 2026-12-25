@@ -47,6 +47,22 @@ internal class LyricsCache(private val directory: File, private val now: () -> L
         }
     }
 
+    /** Clear the same on-disk and in-memory entries used by read() and write(). */
+    @Synchronized
+    fun clear(): Boolean {
+        memory.clear()
+        if (!directory.exists()) return true
+        val entries = directory.listFiles() ?: return false
+        var ok = true
+        for (entry in entries) {
+            if (entry.isFile && (entry.extension == "lrc" ||
+                    (entry.name.startsWith("lyrics-") && entry.extension == "tmp"))) {
+                if (!entry.delete() && entry.exists()) ok = false
+            }
+        }
+        return ok
+    }
+
     private fun fileFor(key: String): File {
         val hash = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
         return File(directory, hash.joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') } + ".lrc")

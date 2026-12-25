@@ -116,7 +116,8 @@ internal class ReceiverService : Service(), AvTransport.Host {
     @Suppress("DEPRECATION")
     override fun onCreate() {
         super.onCreate()
-        runCatching { JellyBeanTls.install() }
+        ReceiverLog.event("service.create")
+        runCatching { JellyBeanTls.install() }.onFailure { ReceiverLog.problem("tls.init", it) }
         val launch = PendingIntent.getActivity(this, 0, Intent(this, ReceiverActivity::class.java),
             if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         val builder = if (Build.VERSION.SDK_INT >= 26) OreoService.notification(this) else Notification.Builder(this)
@@ -124,6 +125,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
             .setContentTitle("轻投 · 兼容版").setContentText("正在等待投屏").setOngoing(true)
             .setContentIntent(launch).build())
         endpoint = ReceiverEndpoint(this, this, { link, info, ok ->
+            ReceiverLog.event("network.changed connected=${link != null} dlna=$ok")
             address = link?.ip?.hostAddress.orEmpty()
             dlnaReady = ok
             dlnaState = info
@@ -143,11 +145,13 @@ internal class ReceiverService : Service(), AvTransport.Host {
         })
         registerReceiver(connectivity, IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION))
         endpoint.refresh()
+        ReceiverLog.event("service.ready")
     }
 
     fun profile(): VideoProfile = VideoProfile.read(prefs)
     fun selectProfile(next: VideoProfile) {
         if (next == profile() || mode != Mode.IDLE) return
+        ReceiverLog.event("profile.changed height=${next.height} fps=${next.fps}")
         next.save(prefs)
         restartAir()
     }
@@ -184,6 +188,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
     }
 
     fun attach(view: SurfaceView?) {
+        ReceiverLog.event("surface.attach visible=${view != null} mode=$mode")
         output = view
         player?.setVideoSurfaceView(view)
         air?.surface(if (mode == Mode.MIRROR) view?.holder?.surface else null)
@@ -199,6 +204,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
             if (stopped || token != av.currentLoadId() || !av.active) return@post
             if (mode != Mode.IDLE && mode != Mode.DLNA) air?.disconnect()
             resetPlayer()
+            ReceiverLog.event("dlna.load id=$token autoPlay=$autoPlay")
             load = token
             mode = Mode.DLNA
             artist = av.trackMetadata.artist
@@ -230,6 +236,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
     }
     fun airStream(next: Mode) {
         pin = ""
+        ReceiverLog.event("session.transition from=$mode to=$next")
         if (mode == next) return
         if (mode == Mode.DLNA) av.onInactive(load)
         resetPlayer()
@@ -264,6 +271,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
 
     private fun startUrl(uri: String, mime: String, play: Boolean, start: Long) {
         pin = ""
+        ReceiverLog.event("player.start mode=$mode startMs=$start play=$play hls=${mime == MediaProbe.HLS} dash=${mime == MediaProbe.DASH}")
         message = "正在载入"
         foreground()
         try {
@@ -289,6 +297,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
             p.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     if (p !== player || state == Player.STATE_IDLE && p.playerError != null) return
+                    ReceiverLog.event("player.state mode=$mode state=$state posMs=$position playing=${p.playWhenReady}")
                     if (state == Player.STATE_ENDED) { endSession(false); return }
                     if (state == Player.STATE_READY) refreshTrack()
                     message = if (state == Player.STATE_BUFFERING) "正在缓冲" else ""
@@ -296,6 +305,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
                 }
                 override fun onTracksChanged(tracks: Tracks) {
                     if (p !== player) return
+                    ReceiverLog.event("player.tracks groups=${tracks.groups.size} mode=$mode")
                     isAudio = !tracks.containsType(C.TRACK_TYPE_VIDEO) && tracks.containsType(C.TRACK_TYPE_AUDIO)
                     if (isAudio) refreshTrack() else music.clear()
                     redraw()
@@ -305,6 +315,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
                 }
                 override fun onVideoSizeChanged(size: VideoSize) {
                     if (p === player && size.width > 0 && size.height > 0) {
+                        ReceiverLog.event("player.size w=${size.width} h=${size.height}")
                         videoSize = "${size.width}×${size.height}"
                         videoAspect = size.width * size.pixelWidthHeightRatio / size.height
                         redraw()
@@ -317,6 +328,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
                 }
                 override fun onPlayerError(error: PlaybackException) {
                     if (p !== player) return
+                    ReceiverLog.problem("player.error mode=$mode code=${error.errorCode}", error)
                     if (mode == Mode.DLNA) {
                         when (error.errorCode) {
                             PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
@@ -353,8 +365,8 @@ internal class ReceiverService : Service(), AvTransport.Host {
             p.playWhenReady = play
             p.prepare()
             main.post(tick)
-        } catch (failure: LinkageError) { error("播放器组件不可用 · " + failure.javaClass.simpleName) }
-        catch (failure: Exception) { error("无法打开媒体 · " + failure.javaClass.simpleName) }
+        } catch (failure: LinkageError) { ReceiverLog.problem("player.link", failure); error("播放器组件不可用 · " + failure.javaClass.simpleName) }
+        catch (failure: Exception) { ReceiverLog.problem("player.open", failure); error("无法打开媒体 · " + failure.javaClass.simpleName) }
     }
     // The original DLNA path inspects a bounded prefix only after a parser error.
     // An old reply may arrive after Stop or a subsequent SetAVTransportURI.
@@ -396,9 +408,22 @@ internal class ReceiverService : Service(), AvTransport.Host {
             main.postDelayed(this, 500)
         }
     }
+    private var lastPosition = -1L
+    private var lastProgress = 0L
+    private var lastStall = 0L
     private fun update() {
         val p = player ?: return
         val ready = p.playbackState == Player.STATE_READY
+        val now = SystemClock.uptimeMillis()
+        val pos = position
+        if (pos != lastPosition || !p.playWhenReady) {
+            lastPosition = pos
+            lastProgress = now
+        } else if (now - lastProgress > 6000 && (lastStall == 0L || now - lastStall > 20000)) {
+            lastStall = now
+            ReceiverLog.snapshot("player.no-progress mode=$mode posMs=$pos state=${p.playbackState} " +
+                "bufferMs=${p.totalBufferedDuration} durationMs=${now - lastProgress}")
+        }
         if (mode == Mode.DLNA) av.onSnapshot(AvTransport.Snapshot(
             position, duration, p.playWhenReady, ready, p.playbackState == Player.STATE_BUFFERING,
             p.isCurrentMediaItemLive, p.isCurrentMediaItemSeekable, p.playbackParameters.speed), load)
@@ -469,6 +494,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
         screen?.showControls()
     }
     fun endSession(disconnect: Boolean = true) {
+        ReceiverLog.event("session.end mode=$mode local=$disconnect")
         if (mode == Mode.DLNA) av.onInactive(load)
         if (mode == Mode.VIDEO) air?.report(airId, 0, -1, 0f, false)
         if (disconnect && (mode !in listOf(Mode.IDLE, Mode.DLNA) || pin.isNotBlank())) air?.disconnect()
@@ -480,6 +506,8 @@ internal class ReceiverService : Service(), AvTransport.Host {
         screen?.castEnded()
     }
     private fun resetPlayer() {
+        lastPosition = -1L
+        lastStall = 0L
         main.removeCallbacks(tick)
         retry?.let(main::removeCallbacks)
         retry = null
@@ -507,6 +535,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
         message = ""
     }
     override fun onDestroy() {
+        ReceiverLog.event("service.destroy")
         stopped = true
         unregisterReceiver(connectivity)
         main.removeCallbacks(reconnect)

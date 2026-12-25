@@ -289,13 +289,16 @@ static void _display_pin(void *cls, char *pin) {
 
 /* Stubs for less critical callbacks */
 static void _noop(void *cls) { (void)cls; }
-static void _video_pause(void *cls) { LOGI("video_pause"); }
-static void _video_resume(void *cls) { LOGI("video_resume"); }
+static void _video_pause(void *cls) { LOGI("video_pause"); litecast_trace("mirror.sender.pause"); }
+static void _video_resume(void *cls) { LOGI("video_resume"); litecast_trace("mirror.sender.resume"); }
 static void _conn_feedback(void *cls) { (void)cls; }
 static void _video_stop(void *cls);
 static void _video_reset(void *cls, reset_type_t t) {
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
     LOGI("video_reset %d", t);
+    char reset_stage[64];
+    snprintf(reset_stage, sizeof(reset_stage), "video.reset reason=%d", (int)t);
+    litecast_trace(reset_stage);
     if (t == RESET_TYPE_NOHOLD) {
         /* The new RTSP connection is already counted when UxPlay evicts the old one.
          * A last-socket disconnect will never signal this handoff. */
@@ -334,7 +337,7 @@ static void _audio_stop_coverart_rendering(void *cls) {
     if (!env) return;
     (*env)->CallVoidMethod(env, ctx->callback_obj, ctx->on_audio_teardown);
 }
-static void _video_flush(void *cls) { LOGI("video_flush"); }
+static void _video_flush(void *cls) { LOGI("video_flush"); litecast_trace("mirror.flush"); }
 static double _audio_set_client_volume(void *cls) {
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
     JNIEnv *env = _get_env(ctx);
@@ -568,6 +571,8 @@ static float _video_playlist_remove(void *cls) {
 static int _video_set_codec(void *cls, video_codec_t codec) {
     android_callback_ctx_t *ctx = (android_callback_ctx_t *)cls;
     LOGI("video_set_codec: %d (h265_enabled=%d)", codec, ctx->h265_enabled);
+    litecast_trace(codec == VIDEO_CODEC_H264 ? "mirror.codec.avc" :
+                   codec == VIDEO_CODEC_H265 ? "mirror.codec.hevc" : "mirror.codec.unknown");
     if (codec == VIDEO_CODEC_H265 && !ctx->h265_enabled) return -1;
     return 0;
 }

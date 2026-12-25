@@ -6,13 +6,15 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <!-- Before KitKat, the receiver needs this to write even its own external files directory. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="18"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-feature android:name="android.hardware.wifi" android:required="false"/>
     <uses-feature android:name="android.software.leanback" android:required="false"/>
-    <application android:name="androidx.multidex.MultiDexApplication"
+    <application android:name=".LegacyApplication"
         android:icon="@mipmap/lc_ic_launcher" android:banner="@drawable/lc_banner"
         android:allowBackup="false" android:usesCleartextTraffic="true"
-        android:label="轻投 · 兼容版" android:theme="@android:style/Theme.Holo.NoActionBar.Fullscreen">
+        android:label="轻投 · 兼容版" android:theme="@style/ReceiverTheme">
         <activity android:name=".ReceiverActivity" android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|keyboardHidden|navigation|keyboard"
             android:exported="true">

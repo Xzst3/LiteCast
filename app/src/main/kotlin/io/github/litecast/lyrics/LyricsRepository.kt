@@ -20,6 +20,8 @@ internal class LyricsRepository private constructor(context: Context) {
     private val cache = LyricsCache(File(context.cacheDir, "lyrics-v1"))
     private val agent = "LiteCast/${LiteCast.versionName(context)} (https://github.com/Jaqennn/LiteCast)"
 
+    internal fun clearCache(): Boolean = cache.clear()
+
     suspend fun lookup(track: TrackQuery, simplify: Boolean, enabled: () -> Boolean): List<LyricLine> =
         suspendCancellableCoroutine { result ->
             val connection = AtomicReference<HttpURLConnection?>()

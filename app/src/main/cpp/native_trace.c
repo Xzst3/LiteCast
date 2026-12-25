@@ -32,7 +32,11 @@ void litecast_trace(const char *stage) {
         int size = snprintf(line, sizeof(line), "%lld.%03ld tid=%ld %s\n",
             (long long)now.tv_sec, now.tv_nsec / 1000000, (long)syscall(SYS_gettid), stage);
         if (size > 0 && size < (int)sizeof(line) && write(trace_fd, line, size) == size) {
+#if !defined(__ANDROID__) || __ANDROID_API__ >= 21
             fsync(trace_fd);
+#endif
+            /* The legacy receiver keeps direct write() breadcrumbs but avoids forcing
+             * flash sync on the media and network callbacks of slower televisions. */
             snprintf(previous, sizeof(previous), "%s", stage);
         }
     }
@@ -99,6 +103,10 @@ void litecast_trace_request(const char *method, const char *url) {
     else if (_path_eq(url, plen, "/getProperty")) litecast_trace("request.get-property");
     else if (plen >= 12 && !strncmp(url + plen - 12, "/master.m3u8", 12)) litecast_trace("request.hls.master");
     else if (plen >= 5 && !strncmp(url + plen - 5, ".m3u8", 5)) litecast_trace("request.hls.playlist");
+#if defined(__ANDROID__) && __ANDROID_API__ < 21
+    /* The legacy report is user-exportable. Never include even a partial unknown path. */
+    else litecast_trace("request.other");
+#else
     else if (url[0] == '/' && plen > 1) {
         const char *seg = url + 1;
         size_t seg_len = 0;
@@ -123,4 +131,5 @@ void litecast_trace_request(const char *method, const char *url) {
     } else {
         litecast_trace("request.other");
     }
+#endif
 }

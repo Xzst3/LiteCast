@@ -12,6 +12,7 @@ import android.text.TextUtils
 import android.view.*
 import android.widget.*
 import io.github.litecast.dlna.Dlna
+import io.github.litecast.lyrics.LyricsRepository
 import kotlin.math.min
 
 class ReceiverActivity : Activity(), SurfaceHolder.Callback {
@@ -61,6 +62,7 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
     }
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(component: ComponentName, binder: IBinder) {
+            ReceiverLog.event("ui.bound")
             val s = (binder as ReceiverService.LocalBinder).service
             service = s
             s.screen = this@ReceiverActivity
@@ -68,6 +70,7 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
             render()
         }
         override fun onServiceDisconnected(component: ComponentName) {
+            ReceiverLog.event("ui.service.disconnected")
             service = null
             banner.text = "接收服务已断开，正在重连"
             banner.visibility = View.VISIBLE
@@ -109,6 +112,7 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        ReceiverLog.event("ui.create")
         autoOpened = intent.getBooleanExtra("cast", false)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -116,7 +120,9 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
         video = SurfaceView(this)
         video.holder.addCallback(this)
         root.addView(video, FrameLayout.LayoutParams(match, match, Gravity.CENTER))
-        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitVideo() }
+        root.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) root.post { fitVideo() }
+        }
         home = Standby(this)
         root.addView(home, match, match)
         val content = FrameLayout(this)
@@ -127,7 +133,8 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
         rename = button("改名") { rename() }
         quality = button("画质") { quality() }
         val settings = button("设置") { settings() }
-        listOf(rename, button("重新连接") { service?.restart() }, quality, settings).forEach {
+        listOf(rename, button("重新连接") { service?.restart() }, quality,
+            button("日志与缓存") { diagnostics() }, settings).forEach {
             buttons.addView(it, LinearLayout.LayoutParams(wrap, px(36)).apply { leftMargin = px(6) })
         }
         content.place(buttons, 300, 29, 602, 38)
@@ -216,16 +223,27 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
         }
         root.addView(banner, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
         setContentView(root)
+        window.setBackgroundDrawable(null)
+        root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                root.viewTreeObserver.removeOnPreDrawListener(this)
+                ReceiverLog.event("ui.first-predraw width=${root.width} height=${root.height}")
+                root.post { ReceiverLog.event("ui.first-draw-returned") }
+                return true
+            }
+        })
         rename.requestFocus()
         ReceiverService.start(this)
     }
 
     override fun onStart() {
         super.onStart()
+        ReceiverLog.event("ui.start")
         bound = bindService(Intent(this, ReceiverService::class.java), connection, BIND_AUTO_CREATE)
         handler.post(refresh)
     }
     override fun onStop() {
+        ReceiverLog.event("ui.stop")
         activeDialog?.dismiss()
         activeDialog = null
         handler.removeCallbacks(refresh)
@@ -240,9 +258,12 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
         autoOpened = intent.getBooleanExtra("cast", false)
         render()
     }
-    override fun surfaceCreated(holder: SurfaceHolder) { service?.attach(video) }
-    override fun surfaceDestroyed(holder: SurfaceHolder) { service?.attach(null) }
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) { fitVideo() }
+    override fun surfaceCreated(holder: SurfaceHolder) { ReceiverLog.event("surface.created"); service?.attach(video) }
+    override fun surfaceDestroyed(holder: SurfaceHolder) { ReceiverLog.event("surface.destroyed"); service?.attach(null) }
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+        ReceiverLog.event("surface.changed w=$w h=$h format=$format")
+        root.post { fitVideo() }
+    }
     private fun fitVideo() {
         val ratio = service?.videoAspect ?: return
         if (root.width == 0 || root.height == 0 || ratio !in 0.1f..10f) return
@@ -260,6 +281,7 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
             activeDialog = null
             controlsUntil = if (s.mode == Mode.MIRROR) 0L else SystemClock.elapsedRealtime() + 3500
             backUntil = 0
+            ReceiverLog.event("ui.mode from=$lastMode to=${s.mode}")
             lastMode = s.mode
         }
         home.visibility = if (idle) View.VISIBLE else View.GONE
@@ -351,6 +373,50 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
             .setItems(options.map { it.first }.toTypedArray()) { _, index -> options[index].second() }
             .setNegativeButton("返回", null).show()
     }
+    private fun logAction(action: () -> String, result: (String) -> Unit) {
+        ReceiverLog.background({ action() }) { value ->
+            if (!isFinishing && bound && service?.mode == Mode.IDLE) result(value)
+        }
+    }
+
+    private fun logResult(value: String) {
+        activeDialog = AlertDialog.Builder(this).setTitle("日志与缓存").setMessage(value)
+            .setPositiveButton("知道了", null).show()
+    }
+
+    private fun diagnostics() {
+        logAction({ ReceiverLog.describe() }) { desc ->
+            activeDialog = AlertDialog.Builder(this).setTitle("日志与缓存").setMessage(desc)
+                .setPositiveButton("生成报告") { _, _ ->
+                    ReceiverLog.event("report.requested")
+                    logAction({ ReceiverLog.report() }, ::logResult)
+                }
+                .setNeutralButton("清理…") { _, _ -> selectCleanup() }
+                .setNegativeButton("返回", null).show()
+        }
+    }
+
+    private fun selectCleanup() {
+        val names = arrayOf("清除日志和报告", "清除歌词缓存", "同时清除日志、报告和歌词缓存")
+        activeDialog = AlertDialog.Builder(this).setTitle("选择清理内容")
+            .setItems(names) { _, index ->
+                activeDialog = AlertDialog.Builder(this).setTitle(names[index])
+                    .setMessage("删除后无法恢复。保留设置、名称和配对记录。")
+                    .setPositiveButton("确认清除") { _, _ ->
+                        val context = applicationContext
+                        logAction({
+                            val logs = index == 1 || ReceiverLog.clearLogs()
+                            val cache = index == 0 || LyricsRepository.get(context).clearCache()
+                            when {
+                                !logs || !cache -> "部分文件无法清除，请检查存储是否可用。"
+                                index == 1 -> "已清除歌词缓存。"
+                                else -> "已清除所选内容。新的活动会重新生成日志。"
+                            }
+                        }, ::logResult)
+                    }
+                    .setNegativeButton("取消", null).show()
+            }.setNegativeButton("取消", null).show()
+    }
     private fun settings() {
         val s = service ?: return
         val flags = booleanArrayOf(s.prefs.getBoolean("boot", true), s.prefs.getBoolean("pin", false),
@@ -395,7 +461,12 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
             }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_INFO -> showControls()
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_DOWN ->
-                if (event.repeatCount == 0) playbackMenu(s)
+                if (event.repeatCount == 0) {
+                    if (keyCode == KeyEvent.KEYCODE_MENU && s.mode == Mode.MIRROR) {
+                        ReceiverLog.snapshot("mirror.manual-mark")
+                        Toast.makeText(this, "已标记当前时刻，结束投屏后可生成报告", Toast.LENGTH_SHORT).show()
+                    } else playbackMenu(s)
+                }
             KeyEvent.KEYCODE_MEDIA_STOP -> s.endSession()
             else -> return super.onKeyDown(keyCode, event)
         }
