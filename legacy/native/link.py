@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Build ARMv7 for API 16. Uses the same UxPlay sources, patches and audio engine as :app."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import platform
+import shutil
+import subprocess as sp
+import sys
+
+p = argparse.ArgumentParser()
+p.add_argument("--ndk", type=Path, required=True)
+p.add_argument("--openssl", type=Path, required=True)
+args = p.parse_args()
+root = Path(__file__).resolve().parents[2]
+cpp = root / "app/src/main/cpp"
+out = root / "legacy/build/native"
+ndk = args.ndk.resolve()
+prebuilt = ndk / "toolchains/llvm/prebuilt" / (platform.system().lower() + "-x86_64")
+exe = ".exe" if sys.platform == "win32" else ""
+def tool(name):
+    return str(prebuilt / "bin" / (name + exe))
+
+ux = out / "UxPlay/lib"
+plist = out / "libplist"
+oboe = out / "oboe/prefab/modules/oboe"
+liboboe = oboe / "libs/android.armeabi-v7a/liboboe.so"
+libcpp = prebuilt / "sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so"
+obj = out / "obj"
+obj.mkdir(exist_ok=True)
+sources = [ux / (n + ".c") for n in """
+airplay_video byteutils compat crypto fairplay_playfair http_request http_response logger
+mirror_buffer netutils pairing raop_buffer raop_ntp raop_rtp raop_rtp_mirror srp utils
+llhttp/api llhttp/http llhttp/llhttp playfair/hand_garble playfair/modified_md5
+playfair/omg_hax playfair/playfair playfair/sap_hash
+""".split()]
+sources += [out / "patched" / n for n in ("httpd.c", "raop.c")]
+sources += [plist / (n + ".c") for n in """
+src/base64 src/bplist src/bytearray src/hashtable src/jplist src/jsmn src/oplist src/out-default
+src/out-limd src/out-plutil src/plist src/ptrarray src/time64 src/xplist libcnary/cnary
+libcnary/node libcnary/node_list
+""".split()]
+sources += [cpp / n for n in (
+    "android_dnssd_shim.c", "android_raop_callbacks.c", "android_jni_thread.c",
+    "native_trace.c", "native_bridge.cpp", "audio_engine.cpp")]
+includes = [cpp, ux, ux/"llhttp", ux/"playfair", plist/"include", plist/"src", plist/"libcnary/include",
+            out/"ssl/include", args.openssl.resolve()/"include",
+            out/"ff", out/"ffmpeg", oboe/"include"]
+flags = ["--target=armv7a-linux-androideabi16", "-march=armv7-a", "-mfpu=vfpv3-d16",
+         "-fPIC", "-Os", "-ffunction-sections", "-fdata-sections", "-DANDROID", "-DNDEBUG",
+         "-D__STDC_CONSTANT_MACROS", "-DPLIST_210", "-DTARGET_RT_LITTLE_ENDIAN=1",
+         "-D_GNU_SOURCE", "-DHAVE_STRNDUP", '-DPACKAGE_VERSION="2.6.0"',
+         f"-ffile-prefix-map={root}=.", "-Wno-macro-redefined"]
+flags += ["-I" + str(path) for path in includes]
+
+def compile_source(source):
+    cxx = source.suffix == ".cpp"
+    path = obj / (source.name + ".o")
+    cc = tool("clang++" if cxx else "clang")
+    standard = "-std=c++17" if cxx else "-std=gnu17"
+    result = sp.run([cc, standard, *flags, "-c", source, "-o", path],
+                    stdout=sp.PIPE, stderr=sp.STDOUT, text=True, errors="replace")
+    if result.returncode:
+        print(source.name, result.stdout, flush=True)
+        return None
+    return path
+
+if __name__ == "__main__":
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        objects = list(pool.map(compile_source, sources))
+    if None in objects:
+        sys.exit("Native compilation failed")
+    dest = out / "libs/armeabi-v7a"
+    dest.mkdir(exist_ok=True, parents=True)
+    so = dest / "libairplay_native.so"
+    sp.run([tool("clang++"), "--target=armv7a-linux-androideabi16", "-shared", "-nostdlib++",
+            "-Wl,--no-undefined,--gc-sections,--exclude-libs,ALL,--hash-style=both,-soname,libairplay_native.so",
+            *objects, out/"ssl/libcrypto.a", out/"ff/libavcodec/libavcodec.a", out/"ff/libavutil/libavutil.a",
+            liboboe, libcpp, "-latomic", "-lm", "-ldl", "-llog", "-landroid", "-o", so], check=True)
+    for lib in (liboboe, libcpp):
+        shutil.copyfile(lib, dest / lib.name)
+    for binary in dest.glob("*.so"):
+        sp.run([tool("llvm-strip"), "--strip-unneeded", binary], check=True)
+    print("Native libraries ready:", dest)

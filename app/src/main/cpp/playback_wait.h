@@ -16,11 +16,15 @@ typedef struct {
 } playback_wait_t;
 
 static inline void playback_wait_init(playback_wait_t *w) {
+#if defined(__ANDROID__) && __ANDROID_API__ < 21
+    pthread_cond_init(&w->changed, NULL);
+#else
     pthread_condattr_t attr;
     pthread_condattr_init(&attr);
     pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
     pthread_cond_init(&w->changed, &attr);
     pthread_condattr_destroy(&attr);
+#endif
     w->id = 0;
     w->ready = w->ended = w->stopping = false;
 }
@@ -67,7 +71,12 @@ static inline const char *playback_wait_until(playback_wait_t *w, pthread_mutex_
         int64_t wake = now + 100000000;
         if (wake > deadline_ns) wake = deadline_ns;
         struct timespec ts = { (time_t)(wake / 1000000000), (long)(wake % 1000000000) };
+#if defined(__ANDROID__) && __ANDROID_API__ < 21
+        // 32-bit Bionic has the monotonic wait but no pthread_condattr_setclock.
+        int rc = pthread_cond_timedwait_monotonic_np(&w->changed, lock, &ts);
+#else
         int rc = pthread_cond_timedwait(&w->changed, lock, &ts);
+#endif
         if (rc != 0 && rc != EINTR && rc != ETIMEDOUT) return "error";
     }
 }

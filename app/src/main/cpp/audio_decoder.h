@@ -4,8 +4,10 @@
 #include "native_trace.h"
 
 #include <android/log.h>
+#if __ANDROID_API__ >= 21
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaFormat.h>
+#endif
 #include <atomic>
 #include <climits>
 #include <cmath>
@@ -210,6 +212,7 @@ static inline std::optional<CodecConfig> codecConfig(int ct, int spf, int sample
     return c;
 }
 
+#if __ANDROID_API__ >= 21
 // AMediaCodec decoder; output dequeued on separate thread, shaves ~10ms latency
 class MediaCodecDecoder : public Decoder {
 public:
@@ -275,6 +278,7 @@ private:
     std::atomic<bool> mDrainRun{false};
 };
 
+#endif
 static inline void installFfmpegLogcat() {
     static std::once_flag once;
     std::call_once(once, [] {
@@ -414,6 +418,7 @@ private:
 };
 
 // ---- decoder factories ----
+#if __ANDROID_API__ >= 21
 // create + configure + start; nullptr on failure
 static inline AMediaCodec *startCodec(const char *mime, const char *name, AMediaFormat *fmt,
                                       LogSink &log) {
@@ -459,6 +464,7 @@ static inline AMediaCodec *startMediaCodec(const CodecConfig &c, LogSink &log, b
     return codec;
 }
 
+#endif
 static inline std::unique_ptr<Decoder> makeDecoder(int ct, int spf, int sampleRate, int channels,
                                                    TimelineBuffer &timeline, LatencyReporter &lat,
                                                    LogSink &log, bool forceSw,
@@ -468,11 +474,17 @@ static inline std::unique_ptr<Decoder> makeDecoder(int ct, int spf, int sampleRa
         log.error("Unknown audio ct=%d", ct);
         return nullptr;
     }
+#if __ANDROID_API__ >= 21
     if (forceSw) litecast_trace("audio.decoder.software.selected");
     if (!forceSw) {
         if (AMediaCodec *codec = startMediaCodec(*c, log, realtimePriority, lowLatency))
             return std::make_unique<MediaCodecDecoder>(codec, timeline, lat);
     }
+#else
+    // No libmediandk on Jelly Bean. Keep the decoder and its imports out of the ELF.
+    forceSw = true;
+    litecast_trace("audio.decoder.software.selected");
+#endif
     if (auto sw = FfmpegDecoder::make(*c, timeline, lat, log)) {
         litecast_trace("audio.decoder.software.ready");
         log.info("%s decoder started (ffmpeg%s)", c->mime, forceSw ? ", forced" : "");

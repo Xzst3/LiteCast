@@ -21,10 +21,11 @@ import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 /**
- * mDNS responder for usb tether links (usb0/ncm0/rndis0) on Android 16 and below
+ * Use the selected LAN interface on Jelly Bean. Default to USB tether links on modern Android.
  */
 class UsbMdnsAdvertiser(
     private val services: List<MdnsService>,
+    private val interfaceName: String? = null,
     private val onLink: (iface: String?, addr: Inet4Address?) -> Unit,
 ) {
     private class Link(val name: String, val addr: Inet4Address, val mask: Int, val socket: MulticastSocket) {
@@ -104,7 +105,7 @@ class UsbMdnsAdvertiser(
     }
 
     private fun _scan(now: Long) {
-        val found = try { _findUsb() } catch (_: SocketException) { return }
+        val found = try { _findLink() } catch (_: SocketException) { return }
         val prev = link
         if (found?.first?.name == prev?.name && found?.second?.address == prev?.addr) return
         prev?.let(::_close)
@@ -116,8 +117,8 @@ class UsbMdnsAdvertiser(
 
     private fun _report(l: Link?) = main.post { if (running) onLink(l?.name, l?.addr) }
 
-    private fun _findUsb() = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-        .filter { USB_IFACE.matches(it.name) && it.isUp }
+    private fun _findLink() = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+        .filter { (if (interfaceName == null) USB_IFACE.matches(it.name) else it.name == interfaceName) && it.isUp }
         .firstNotNullOfOrNull { ni -> ni.interfaceAddresses.firstOrNull { it.address is Inet4Address }?.let { ni to it } }
 
     private fun _open(ni: NetworkInterface, ia: InterfaceAddress): Link? {

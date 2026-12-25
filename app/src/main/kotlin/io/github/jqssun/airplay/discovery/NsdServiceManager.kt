@@ -6,8 +6,6 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.util.Log
 
-data class MdnsService(val name: String, val type: String, val port: Int, val txt: Map<String, String>)
-
 class NsdServiceManager(private val ctx: Context) {
 
     interface Listener {

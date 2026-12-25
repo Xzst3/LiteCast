@@ -1,0 +1,65 @@
+// Standalone build. Keep the modern app's toolchain and dependencies out of the Jelly Bean APK.
+plugins {
+    id 'com.android.application' version '8.7.3'
+    id 'org.jetbrains.kotlin.android' version '1.9.24'
+}
+
+android {
+    namespace 'io.github.litecast.legacy'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.litecast.legacy'
+        minSdk 16
+        targetSdk 28
+        versionCode 1
+        versionName '0.3.7-legacy.1'
+        multiDexEnabled true
+    }
+    sourceSets.main.java.srcDirs += ['../app/src/main/java', layout.buildDirectory.dir('generated/receiver')]
+    sourceSets.main.jniLibs.srcDir layout.buildDirectory.dir('native/libs')
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        coreLibraryDesugaringEnabled true
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+
+dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+    implementation 'com.google.guava:guava:31.1-android'
+    implementation 'androidx.multidex:multidex:2.0.1'
+    // 1.3.0 raised the floor to API 19. Keep all three components aligned.
+    implementation 'androidx.media3:media3-exoplayer:1.2.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.2.1'
+    implementation 'androidx.media3:media3-exoplayer-dash:1.2.1'
+}
+
+// Share only the protocol, metadata, and native bridge sources, without importing Compose or newer services.
+def sharedReceiver = tasks.register('sharedReceiver', Sync) {
+    from('../app/src/main/kotlin') {
+        include 'io/github/litecast/dlna/AvTransport.kt', 'io/github/litecast/dlna/DlnaTrackMetadata.kt',
+                'io/github/litecast/dlna/RendererActions.kt',
+                'io/github/jqssun/airplay/bridge/*.kt', 'io/github/jqssun/airplay/renderer/MirrorFrameGate.kt',
+                'io/github/litecast/lyrics/*.kt', 'io/github/litecast/tv/DlnaArtwork.kt',
+                'io/github/litecast/net/LanProxyBypass.kt', 'io/github/jqssun/airplay/audio/DacpController.kt',
+                'io/github/jqssun/airplay/audio/DmapParser.kt', 'io/github/jqssun/airplay/audio/TrackInfo.kt',
+                'io/github/jqssun/airplay/discovery/MdnsService.kt',
+                'io/github/jqssun/airplay/discovery/UsbMdnsAdvertiser.kt'
+    }
+    into(layout.buildDirectory.dir('generated/receiver'))
+}
+tasks.named('preBuild').configure { dependsOn sharedReceiver }
+
+def requireLegacyNative = tasks.register('requireLegacyNative') {
+    doLast {
+        ['libairplay_native.so', 'libc++_shared.so', 'liboboe.so'].each { so ->
+            if (!layout.buildDirectory.file("native/libs/armeabi-v7a/$so").get().asFile.isFile()) {
+                throw new GradleException("Missing $so. Run legacy/native/build.sh first (see legacy/README.md).")
+            }
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn requireLegacyNative }
