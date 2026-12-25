@@ -11,7 +11,7 @@
 | 电视操作 | 原生 View 重建首页和播放层。支持改名、PIN、DLNA 开关、重新连接、开机待命及停止服务。 |
 | 当前边界 | 旧调试版在乐视 X3-43（Android 4.3）有用户实测记录。1.0.0 尚未实机复测，不保证持续帧率。未移植完整 Compose 设置、原版反馈流程、定时保活、原版多行歌词布局、HEVC 镜像和新版图形管线。 |
 
-调试版和正式版签名不同。迁移前请保存所需日志并记下设置，再卸载旧兼容版。卸载会清除应用数据。
+**支持直接覆盖升级。** 此 Release 构建沿用本 Fork 的 legacy.2、legacy.3、legacy.4 开发签名，包名不变，版本代码为 5。已核对证书指纹，旧版用户可保留数据直接安装，无需卸载。
 
 ## 镜像解码和声音
 
@@ -63,6 +63,6 @@ gradle -p legacy assembleDebug
 - `native/build.sh` 下载并核对 OpenSSL 3.4.4 与 Oboe 1.9.3 的 SHA-256，只取 Oboe 的 ARMv7 Prefab 库和头文件。`dependencies.sh` 编译 libcrypto 和 FFmpeg AAC/ALAC/H.264。`link.py` 生成 API 16 的原生动态库。
 - 修改原生代码后重新执行原生构建。更换 NDK、子模块或补丁后先清理该工程的 `legacy/build/native` 再重新生成。仅改界面时直接执行最后一条 Gradle 命令。Gradle 的 clean 也会清掉原生库。
 - 产物位于 `legacy/build/outputs/apk/debug/LiteCastLegacy-debug.apk`。调试签名仅用于开发。源码、授权和第三方版权信息沿用主项目及各依赖的许可证。
-- 正式包用 `gradle -p legacy assembleRelease` 生成，再用 Android Build Tools 的 `apksigner` 签署 `legacy/build/outputs/apk/release/LiteCastLegacy-release-unsigned.apk`。保留 API 16 所需的 v1 签名。此 Fork 兼容版公钥证书 SHA-256 为 `afa4efa5666ac5b30c103a80ce7335a0fbca11af20d973e9c7d25379c7688e2d`。签名私钥独立保存，不入库。
+- 正式包用 `gradle -p legacy assembleRelease` 生成，再用 Android Build Tools 的 `apksigner` 签署 `legacy/build/outputs/apk/release/LiteCastLegacy-release-unsigned.apk`。保留 API 16 所需的 v1 签名。此 Fork 兼容版公钥证书 SHA-256 为 `3bd6d074828fdd71e2adb746b4795f1b8ff6e02ee8b9e97e8435e4a723735169`。此版本沿用先前开发包的签名密钥，已在本地加密备份。密钥与口令均不入库。
 
 另见 [兼容性背景与未验证事项](../docs/android-4x.md)。

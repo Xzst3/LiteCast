@@ -20,7 +20,7 @@
 
 这是 Xzst3/LiteCast 的独立兼容版，基于 LiteCast 0.3.7。安装附件中的 `LiteCast-Legacy-1.0.0-armv7.apk`。包名为 `io.github.litecast.legacy`，与主应用独立。
 
-**从 legacy.2 至 legacy.4 调试版升级**需要先保存日志、记下设置，再卸载旧兼容版并安装正式包。正式签名不同，无法覆盖调试版。卸载会清除应用数据。
+**支持直接覆盖升级。** 此 Release 构建沿用本 Fork 的 legacy.2、legacy.3、legacy.4 开发签名，包名不变，版本代码为 5。已核对证书指纹，旧版用户可保留数据直接安装，无需卸载。
 
 ### 1. 改善 AirPlay 横屏视频的画面节奏
 
