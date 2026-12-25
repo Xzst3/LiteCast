@@ -10,7 +10,6 @@ package io.github.litecast.dlna;
 
 import java.io.*;
 import java.net.*;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -60,12 +59,12 @@ public final class MediaProbe {
         // Check binary container signatures first: String.trim() strips NUL (0x00) bytes,
         // which would otherwise misclassify MP4 boxes whose size byte is 0x3C ('<'), 0x5B ('['), or 0x7B ('{').
         if (bytes.length >= 8) {
-            String box = new String(bytes, 4, 4, StandardCharsets.US_ASCII);
+            String box = new String(bytes, 4, 4, DlnaCharsets.US_ASCII);
             if (box.equals("ftyp") || box.equals("styp") || box.equals("moof")) return new Format("MP4", "video/mp4");
         }
         if (bytes.length >= 3 && bytes[0] == 'F' && bytes[1] == 'L' && bytes[2] == 'V') return new Format("FLV", "video/x-flv");
         if (bytes.length > 188 && (bytes[0] & 255) == 0x47 && (bytes[188] & 255) == 0x47) return new Format("MPEG-TS", "video/mp2t");
-        String prefix = new String(bytes, StandardCharsets.UTF_8);
+        String prefix = new String(bytes, DlnaCharsets.UTF_8);
         if (prefix.startsWith("\uFEFF")) prefix = prefix.substring(1);
         prefix = trimTextWhitespace(prefix);
         String lower = prefix.toLowerCase(Locale.US);

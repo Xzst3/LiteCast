@@ -11,14 +11,14 @@
 
 package io.github.litecast.dlna;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.net.*;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
 
-public final class SsdpServer implements AutoCloseable {
+public final class SsdpServer implements Closeable {
     private static final String GROUP = "239.255.255.250";
     private final MulticastSocket socket;
     private final InetAddress group;
@@ -51,7 +51,6 @@ public final class SsdpServer implements AutoCloseable {
         types = new ArrayList<>(List.of("upnp:rootdevice", this.uuid, Dlna.DEVICE));
         for (String s : Dlna.SERVICES) types.add(Dlna.type(s));
         group = InetAddress.getByName(GROUP);
-        scheduler.setRemoveOnCancelPolicy(true);
     }
 
     private static Binding bind(InetAddress address, Consumer<String> log) throws IOException {
@@ -126,6 +125,7 @@ public final class SsdpServer implements AutoCloseable {
     }
 
     private void receiveLoop(Runnable onFailure) {
+        Random jitter = new Random();
         SocketRetry retry = new SocketRetry("SSDP receive", log);
         try {
             byte[] buffer = new byte[8192];
@@ -135,7 +135,7 @@ public final class SsdpServer implements AutoCloseable {
                     socket.receive(packet);
                     retry.succeeded();
                     if (packet.getAddress().isMulticastAddress() || packet.getAddress().isAnyLocalAddress()) continue;
-                    String text = new String(packet.getData(), packet.getOffset(), packet.getLength(), StandardCharsets.US_ASCII);
+                    String text = new String(packet.getData(), packet.getOffset(), packet.getLength(), DlnaCharsets.US_ASCII);
                     Search search = parseSearch(text);
                     if (search == null) continue;
                     List<String> matched = search.st.equalsIgnoreCase("ssdp:all") ? types : (types.contains(search.st) ? List.of(search.st) : List.of());
@@ -153,7 +153,7 @@ public final class SsdpServer implements AutoCloseable {
                     scheduler.schedule(() -> {
                         try { for (String type : matched) reply(peer, port, type); }
                         finally { synchronized (this) { pendingSearches--; } }
-                    }, ThreadLocalRandom.current().nextInt(10, Math.max(11, Math.min(search.mx, 2) * 500)), TimeUnit.MILLISECONDS);
+                    }, replyDelayMillis(search.mx, jitter), TimeUnit.MILLISECONDS);
                 } catch (IOException e) {
                     if (closed || socket.isClosed() || !retry.retry(e)) break;
                 } catch (RejectedExecutionException e) {
@@ -164,6 +164,13 @@ public final class SsdpServer implements AutoCloseable {
         } finally {
             if (shutdown()) onFailure.run();
         }
+    }
+
+    // Keep replies in the first half of the MX window, capped at one second.
+    // Only the receive thread draws from this generator, including on pre-21 Android.
+    static int replyDelayMillis(int mx, Random jitter) {
+        int upperExclusive = Math.min(Math.max(mx, 1), 2) * 500;
+        return 10 + jitter.nextInt(upperExclusive - 10);
     }
 
     public record Search(String st, int mx) {}
@@ -201,7 +208,7 @@ public final class SsdpServer implements AutoCloseable {
 
     private boolean send(String value, InetAddress peer, int port) {
         try {
-            byte[] bytes = value.getBytes(StandardCharsets.US_ASCII);
+            byte[] bytes = value.getBytes(DlnaCharsets.US_ASCII);
             socket.send(new DatagramPacket(bytes, bytes.length, peer, port));
             return true;
         } catch (IOException | SecurityException e) {

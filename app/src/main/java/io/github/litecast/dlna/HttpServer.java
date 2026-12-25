@@ -13,7 +13,6 @@ package io.github.litecast.dlna;
 
 import java.io.*;
 import java.net.*;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -23,7 +22,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** Small HTTP/SOAP/GENA endpoint, bound only to the selected LAN IPv4 address. */
-public final class HttpServer implements AutoCloseable {
+public final class HttpServer implements Closeable {
     public static final String SERVER = "Android/10 UPnP/1.0 LiteCast/0.1";
     private static final int MAX_BODY = 131072;
     private final ServerSocket socket;
@@ -299,7 +298,7 @@ public final class HttpServer implements AutoCloseable {
         if (closed || !subscriptions.containsKey(s.id)) return;
         if (s.expires < System.nanoTime()) { subscriptions.remove(s.id); return; }
         try {
-            byte[] body = Dlna.eventXml(s.service, controller.event(s.service)).getBytes(StandardCharsets.UTF_8);
+            byte[] body = Dlna.eventXml(s.service, controller.event(s.service)).getBytes(DlnaCharsets.UTF_8);
             int port = s.callback.getPort() < 0 ? 80 : s.callback.getPort();
             try (Socket connection = new Socket()) {
                 connection.connect(new InetSocketAddress(s.peer, port), 2000);
@@ -311,7 +310,7 @@ public final class HttpServer implements AutoCloseable {
                 String header = "NOTIFY " + path + " HTTP/1.1\r\nHOST: " + s.peer.getHostAddress() + ":" + port
                         + "\r\nCONTENT-TYPE: text/xml; charset=\"utf-8\"\r\nNT: upnp:event\r\nNTS: upnp:propchange\r\nSID: " + s.id
                         + "\r\nSEQ: " + sequence + "\r\nCONTENT-LENGTH: " + body.length + "\r\nConnection: close\r\n\r\n";
-                connection.getOutputStream().write(header.getBytes(StandardCharsets.US_ASCII));
+                connection.getOutputStream().write(header.getBytes(DlnaCharsets.US_ASCII));
                 connection.getOutputStream().write(body);
                 connection.getOutputStream().flush();
                 String status = line(new BufferedInputStream(connection.getInputStream()), 1024);
@@ -362,7 +361,7 @@ public final class HttpServer implements AutoCloseable {
             if (contentLength < 0 || contentLength > MAX_BODY) throw new IOException();
         }
         if (output != null && headers.getOrDefault("expect", "").toLowerCase(Locale.US).contains("100-continue")) {
-            output.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+            output.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(DlnaCharsets.US_ASCII));
             output.flush();
         }
         byte[] bytes;
@@ -377,7 +376,7 @@ public final class HttpServer implements AutoCloseable {
                 offset += n;
             }
         }
-        return new Request(pieces[0], target.split("\\?", 2)[0], headers, new String(bytes, StandardCharsets.UTF_8), peer);
+        return new Request(pieces[0], target.split("\\?", 2)[0], headers, new String(bytes, DlnaCharsets.UTF_8), peer);
     }
 
     private static byte[] readChunked(InputStream input) throws IOException {
@@ -411,17 +410,17 @@ public final class HttpServer implements AutoCloseable {
     private static String line(InputStream input, int limit) throws IOException {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         for (int c; (c = input.read()) != -1; ) {
-            if (c == '\n') return new String(b.toByteArray(), StandardCharsets.UTF_8).replace("\r", "");
+            if (c == '\n') return new String(b.toByteArray(), DlnaCharsets.UTF_8).replace("\r", "");
             if (b.size() >= limit) throw new IOException();
             b.write(c);
         }
-        return b.size() == 0 ? null : new String(b.toByteArray(), StandardCharsets.UTF_8).replace("\r", "");
+        return b.size() == 0 ? null : new String(b.toByteArray(), DlnaCharsets.UTF_8).replace("\r", "");
     }
 
     private static void send(Socket s, int code, Map<String, String> headers, String mime, String body) throws IOException { send(s, code, headers, mime, body, false); }
 
     private static void send(Socket s, int code, Map<String, String> headers, String mime, String body, boolean head) throws IOException {
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = body.getBytes(DlnaCharsets.UTF_8);
         String reason = switch (code) {
             case 200 -> "OK"; case 400 -> "Bad Request"; case 404 -> "Not Found"; case 405 -> "Method Not Allowed";
             case 412 -> "Precondition Failed"; default -> "Internal Server Error";
@@ -431,7 +430,7 @@ public final class HttpServer implements AutoCloseable {
                 + "\r\nCONTENT-LENGTH: " + bytes.length + "\r\nConnection: close\r\n");
         headers.forEach((k, v) -> h.append(k).append(": ").append(v).append("\r\n"));
         OutputStream output = s.getOutputStream();
-        output.write(h.append("\r\n").toString().getBytes(StandardCharsets.US_ASCII));
+        output.write(h.append("\r\n").toString().getBytes(DlnaCharsets.US_ASCII));
         if (!head) output.write(bytes);
         output.flush();
     }

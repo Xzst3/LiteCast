@@ -104,6 +104,20 @@ class DlnaProtocolTest {
     }
 
     @Test
+    fun ssdpReplyDelayRespectsBothEndsOfTheSearchWindow() {
+        val first = object : java.util.Random() {
+            override fun nextInt(bound: Int) = 0
+        }
+        val last = object : java.util.Random() {
+            override fun nextInt(bound: Int) = bound - 1
+        }
+        for (mx in 1..5) {
+            assertEquals(10, SsdpServer.replyDelayMillis(mx, first))
+            assertEquals(if (mx == 1) 499 else 999, SsdpServer.replyDelayMillis(mx, last))
+        }
+    }
+
+    @Test
     fun announceOnlyModeRepeatsOften() {
         // Next to 乐播 we can't answer searches, so phones rely on announcements
         assertTrue(SsdpServer.announceIntervalSeconds(false) <= 5)
