@@ -14,6 +14,14 @@ internal class MirrorHealth(private val depth: AtomicInteger, private val bytes:
     @Volatile private var stage = "idle"
     @Volatile private var stageAt = 0L
     @Volatile private var rxAt = 0L
+    @Volatile private var lastPts = 0L
+    @Volatile private var rxGaps = 0
+    @Volatile private var ptsGaps = 0
+    @Volatile private var rxBursts = 0
+    @Volatile private var outputGaps = 0
+    @Volatile private var outputBursts = 0
+    @Volatile private var pictures = 0
+    @Volatile private var skipped = 0
     @Volatile private var sentAt = 0L
     @Volatile private var outAt = 0L
     @Volatile private var submitted = 0
@@ -35,6 +43,8 @@ internal class MirrorHealth(private val depth: AtomicInteger, private val bytes:
         start = SystemClock.uptimeMillis()
         rxAt = 0; sentAt = 0; outAt = 0
         submitted = 0; rendered = 0; busy = 0
+        lastPts = 0; rxGaps = 0; ptsGaps = 0; rxBursts = 0
+        outputGaps = 0; outputBursts = 0; pictures = 0; skipped = 0
         received.set(0); dropped.set(0); traffic.set(0)
         session = id
         step("await-keyframe")
@@ -49,23 +59,42 @@ internal class MirrorHealth(private val depth: AtomicInteger, private val bytes:
     fun step(value: String) { stageAt = SystemClock.uptimeMillis(); stage = value }
     fun surface(ready: Boolean) { surface = ready; ReceiverLog.event("mirror.surface ready=$ready") }
     fun codec(ready: Boolean) { codec = ready }
-    fun incoming(size: Int) {
-        rxAt = SystemClock.uptimeMillis()
+    fun incoming(size: Int, pts: Long): Long {
+        val now = SystemClock.uptimeMillis()
+        if (rxAt != 0L) {
+            if (now - rxAt >= 65) rxGaps++
+            if (now - rxAt < 8) rxBursts++
+        }
+        if (lastPts > 0 && pts > lastPts && pts - lastPts >= 65_000_000L) ptsGaps++
+        lastPts = pts
+        rxAt = now
         received.incrementAndGet()
         traffic.addAndGet(size.toLong())
+        return now
+    }
+    fun picture(render: Boolean) {
+        pictures++
+        if (!render) skipped++
     }
     fun drop() { dropped.incrementAndGet() }
     fun starved() { busy++; drop() }
     fun input() { submitted++; sentAt = SystemClock.uptimeMillis() }
     fun output() {
         rendered++
-        outAt = SystemClock.uptimeMillis()
+        val now = SystemClock.uptimeMillis()
+        if (outAt != 0L) {
+            if (now - outAt >= 65) outputGaps++
+            if (now - outAt < 8) outputBursts++
+        }
+        outAt = now
         if (rendered == 1) ReceiverLog.event("mirror.first-output id=$session afterMs=${outAt - start}")
     }
     private fun age(now: Long, at: Long) = if (at == 0L) -1 else (now - at).coerceAtLeast(0)
     private fun summary(now: Long) =
         "id=$session stage=$stage stageMs=${age(now, stageAt)} surface=$surface codec=$codec " +
         "rx=${received.get()} bytes=${traffic.get()} submitted=$submitted surfaceFrames=$rendered " +
+        "hwPictures=$pictures hwSkipped=$skipped rxGaps=$rxGaps ptsGaps=$ptsGaps outGaps=$outputGaps " +
+        "rxBursts=$rxBursts outBursts=$outputBursts " +
         "dropped=${dropped.get()} inputTimeouts=$busy pending=${depth.get()} pendingBytes=${bytes.get()} " +
         "lastRxMs=${age(now, rxAt)} lastSubmitMs=${age(now, sentAt)} lastOutputMs=${age(now, outAt)}"
 

@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class MirrorDecoder(
     private val profile: VideoProfile,
     private val preferSoftware: Boolean,
+    private val smoothVideo: Boolean,
     private val stats: (Long, Int, Int, Int, Boolean) -> Unit,
     private val failure: (Long, String) -> Unit
 ) {
@@ -31,7 +32,17 @@ internal class MirrorDecoder(
     private val health = MirrorHealth(pending, pendingBytes)
     private val gate = MirrorFrameGate(frameLimit)
     private val history = AvcHistory(frameLimit)
+    private val pacer: AvcPacer = AvcPacer(handler, { bytes, pts ->
+        if (!closing && run != 0L) {
+            try { submit(bytes, pts) } catch (e: Exception) { failed(e) }
+        }
+    }, ::done, history::gap)
+    private val smooth get() = smoothVideo && width > height
     private var software = 0L
+    private var softwareCalls = 0
+    private var softwareMs = 0L
+    private var longestSoftwareMs = 0L
+    private var softwareLimited = 0
     private var softwareErrors = 0
     private var firstUnanswered = 0L
     private var withoutOutput = 0
@@ -101,7 +112,7 @@ internal class MirrorDecoder(
     }
     fun data(id: Long, bytes: ByteArray, pts: Long) {
         if (closing) return
-        health.incoming(bytes.size)
+        val arrived = health.incoming(bytes.size, pts)
         if (bytes.isEmpty() || bytes.size > frameLimit) { dropped(); return }
         // A format switch can briefly block OMX. Slow the dedicated mirror TCP receiver
         // before dropping compressed reference frames. Never wait on the UI/audio threads.
@@ -125,21 +136,30 @@ internal class MirrorDecoder(
             return
         }
         if (!handler.post {
+            var deferred = false
             try {
-                if (id != run || run == 0L) return@post
-                if (closing) return@post
-                if (!gate.offer(bytes, pts, false)) startIfReady()
-                else submit(bytes, pts)
+                if (id != run || run == 0L || closing) return@post
+                if (!gate.offer(bytes, pts, false)) {
+                    startIfReady()
+                } else {
+                    // Prime OMX immediately. Only pace established landscape streams, and
+                    // stop adding delay if real work has piled up behind an OMX call.
+                    val pace = smooth && decoder != null && instanceOutputs > 0 &&
+                        pending.get() - pacer.depth < 8 && pending.get() < 16
+                    if (pace || pacer.depth > 0) deferred = pacer.defer(bytes, pts, arrived, pace)
+                    if (!deferred) submit(bytes, pts)
+                }
             } catch (e: Exception) { failed(e) }
-            finally { pending.decrementAndGet(); pendingBytes.addAndGet(-bytes.size) }
-        }) {
-            pending.decrementAndGet()
-            pendingBytes.addAndGet(-bytes.size)
-        }
+            finally { if (!deferred) done(bytes.size) }
+        }) done(bytes.size)
+    }
+    private fun done(size: Int) {
+        pending.decrementAndGet()
+        pendingBytes.addAndGet(-size)
     }
     private fun dropped() {
         health.drop()
-        handler.post { history.gap() }
+        handler.post { pacer.lostPacket() }
     }
 
     private fun startIfReady() {
@@ -150,7 +170,7 @@ internal class MirrorDecoder(
             val headers = AvcHeaders.read(frames.first().data)
             var skip = 0
             ReceiverLog.event("codec.begin id=$run size=${width}x$height fps=${profile.fps} " +
-                "csd=${headers != null} buffered=${frames.size} firstBytes=${frames.first().data.size}")
+                "smooth=$smooth csd=${headers != null} buffered=${frames.size} firstBytes=${frames.first().data.size}")
             // Some early OMX implementations reject optional MediaFormat hints. A retry
             // without them preserves the actual H.264 stream dimensions and timestamps.
             fun open(withHints: Boolean): MediaCodec {
@@ -171,6 +191,7 @@ internal class MirrorDecoder(
                 instanceInputs = 0
                 instanceOutputs = 0
                 instanceSyncs = 0
+                lastPaint = 0
                 inputWaitMs = 0
                 maxInputWaitMs = 0
                 val codec = MediaCodec.createDecoderByType("video/avc")
@@ -239,6 +260,10 @@ internal class MirrorDecoder(
         lastPaint = 0
         frameCount = 0
         softwareErrors = 0
+        softwareCalls = 0
+        softwareMs = 0
+        longestSoftwareMs = 0
+        softwareLimited = 0
         stats(run, width, height, 0, true)
         ReceiverLog.event("software.ready id=$run size=${width}x$height")
         return true
@@ -250,9 +275,17 @@ internal class MirrorDecoder(
         val now = SystemClock.uptimeMillis()
         // Do not paint stale replay frames. Limit GPU work under pressure while keeping
         // the reference frames that later P frames depend on.
-        val paint = !preroll && (depth <= 3 || now - lastPaint >= 32)
+        val minPaintMs = if (profile.fps == 60 && depth <= 8) 14L else 30L
+        val paint = !preroll && (depth <= 3 || now - lastPaint >= minPaintMs)
         health.step("codec.software-feed")
         val result = SoftwareVideo.feed(software, data, pts / 1000, paint, depth > 12 || preroll)
+        if (!preroll) {
+            val spent = SystemClock.uptimeMillis() - now
+            softwareCalls++
+            softwareMs += spent
+            longestSoftwareMs = maxOf(longestSoftwareMs, spent)
+            if (!paint) softwareLimited++
+        }
         health.step("software")
         when {
             result >= 0 -> {
@@ -283,7 +316,8 @@ internal class MirrorDecoder(
         val replay = history.take()
         ReceiverLog.event("codec.recover id=$run reason=$reason frames=${replay.size} " +
             "queuedWithoutOutput=$withoutOutput pending=${pending.get()}")
-        release()
+        // The queued packets follow the replay in the same AVC stream.
+        release(keepQueue = true)
         if (openSoftware(surface)) {
             rescuedSize = width to height
             for (i in replay.indices) {
@@ -365,6 +399,10 @@ internal class MirrorDecoder(
         val codec = decoder ?: return
         var timeout = waitUs
         repeat(16) {
+            // Avoid two immediate Surface releases inside one refresh. Never keep a
+            // dequeued output buffer, and drain immediately when input is blocked.
+            if (smooth && waitUs == 0L && lastPaint != 0L && pending.get() - pacer.depth < 5 &&
+                SystemClock.uptimeMillis() - lastPaint < 12) return
             health.step("codec.dequeue-output")
             val i = codec.dequeueOutputBuffer(info, timeout)
             health.step("streaming")
@@ -391,8 +429,10 @@ internal class MirrorDecoder(
                     withoutOutput = 0
                     wantRescue = false
                 }
+                val backlog = pending.get() - pacer.depth
                 val render = target?.isValid == true && picture &&
-                    (pending.get() < 5 || SystemClock.uptimeMillis() - lastPaint >= 24)
+                    (backlog < 5 || SystemClock.uptimeMillis() - lastPaint >= (if (smooth) 13L else 24L))
+                if (picture) health.picture(render)
                 health.step("codec.release-output")
                 codec.releaseOutputBuffer(i, render)
                 health.step("streaming")
@@ -418,8 +458,10 @@ internal class MirrorDecoder(
             health.end()
         }
     }
-    private fun release() {
+    private fun release(keepQueue: Boolean = false) {
         handler.removeCallbacks(drain)
+        val pacing = "paced=${pacer.delayed} clockResets=${pacer.resyncs} waiting=${pacer.depth}"
+        if (!keepQueue) pacer.clear()
         history.clear()
         withoutOutput = 0
         wantRescue = false
@@ -427,6 +469,8 @@ internal class MirrorDecoder(
         previousUs = -1L
         if (software != 0L) {
             health.step("codec.software-close")
+            ReceiverLog.event("software.released calls=$softwareCalls totalMs=$softwareMs " +
+                "maxMs=$longestSoftwareMs paintLimited=$softwareLimited")
             SoftwareVideo.close(software)
             software = 0
         }
@@ -442,7 +486,7 @@ internal class MirrorDecoder(
             runCatching { codec.release() }.onFailure { ReceiverLog.problem("codec.release.error", it) }
             ReceiverLog.event("codec.released instance=$instance durationMs=${SystemClock.uptimeMillis() - before} " +
                 "inputs=$instanceInputs syncs=$instanceSyncs pictures=$instanceOutputs " +
-                "inputWaitMs=$inputWaitMs longestInputWaitMs=$maxInputWaitMs")
+                "inputWaitMs=$inputWaitMs longestInputWaitMs=$maxInputWaitMs $pacing")
         }
         health.step("await-keyframe")
     }

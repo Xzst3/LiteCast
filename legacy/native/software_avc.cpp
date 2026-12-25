@@ -36,6 +36,7 @@ struct SoftwareAvc {
     EGLSurface surface = EGL_NO_SURFACE;
     EGLContext context = EGL_NO_CONTEXT;
     GLuint program = 0;
+    GLint sx = -1, levels = -1, matrixUV = -1;
     GLuint plane[3] = {};
     int widths[3] = {}, heights[3] = {};
     bool initialized = false;
@@ -118,6 +119,12 @@ struct SoftwareAvc {
         glUniform1i(glGetUniformLocation(program, "yTex"), 0);
         glUniform1i(glGetUniformLocation(program, "uTex"), 1);
         glUniform1i(glGetUniformLocation(program, "vTex"), 2);
+        sx = glGetUniformLocation(program, "sx");
+        levels = glGetUniformLocation(program, "levels");
+        matrixUV = glGetUniformLocation(program, "matrixUV");
+        static const GLfloat coords[] = {-1,-1, 1,-1, -1,1, 1,1};
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, coords);
+        glEnableVertexAttribArray(0);
         glGenTextures(3, plane);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         return glGetError() == GL_NO_ERROR;
@@ -145,28 +152,30 @@ struct SoftwareAvc {
                 widths[i] = stride;
                 heights[i] = h;
             }
-            // Avoid reading past the last visible row of a cropped plane.
-            if (h > 1) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, stride, h-1, GL_LUMINANCE,
-                                        GL_UNSIGNED_BYTE, frame->data[i]);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, h-1, w, 1, GL_LUMINANCE, GL_UNSIGNED_BYTE,
-                            frame->data[i] + (h-1)*stride);
+            // A tightly packed plane needs only one upload. A cropped plane may
+            // have no padding after the last visible row, so upload that row alone.
+            if (stride == w) {
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_LUMINANCE, GL_UNSIGNED_BYTE, frame->data[i]);
+            } else {
+                if (h > 1) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, stride, h-1, GL_LUMINANCE,
+                                            GL_UNSIGNED_BYTE, frame->data[i]);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, h-1, w, 1, GL_LUMINANCE, GL_UNSIGNED_BYTE,
+                                frame->data[i] + (h-1)*stride);
+            }
         }
-        glUniform3fv(glGetUniformLocation(program, "sx"), 1, scale);
+        glUniform3fv(sx, 1, scale);
         const bool full = frame->color_range == AVCOL_RANGE_JPEG || frame->format == AV_PIX_FMT_YUVJ420P;
         const bool hd = frame->colorspace == AVCOL_SPC_BT709 ||
             (frame->colorspace == AVCOL_SPC_UNSPECIFIED && frame->height >= 720);
-        glUniform2f(glGetUniformLocation(program, "levels"), full ? 0.f : 16.f/255, full ? 1.f : 255.f/219);
+        glUniform2f(levels, full ? 0.f : 16.f/255, full ? 1.f : 255.f/219);
         const float k = full ? 1.f : 255.f/224;
-        glUniform4f(glGetUniformLocation(program, "matrixUV"), k*(hd ? 1.5748f : 1.402f),
+        glUniform4f(matrixUV, k*(hd ? 1.5748f : 1.402f),
             k*(hd ? .1873f : .3441f), k*(hd ? .4681f : .7141f), k*(hd ? 1.8556f : 1.772f));
         EGLint w = 0, h = 0;
         eglQuerySurface(display, surface, EGL_WIDTH, &w);
         eglQuerySurface(display, surface, EGL_HEIGHT, &h);
         if (w <= 0 || h <= 0) return false;
         glViewport(0, 0, w, h);
-        static const GLfloat coords[] = {-1,-1, 1,-1, -1,1, 1,1};
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, coords);
-        glEnableVertexAttribArray(0);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         return glGetError() == GL_NO_ERROR && eglSwapBuffers(display, surface);
     }

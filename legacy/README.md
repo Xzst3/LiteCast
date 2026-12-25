@@ -1,6 +1,6 @@
 # 轻投 · Android 4.x 兼容版
 
-基于 LiteCast 0.3.7。独立的 Gradle 工程与 `app` 共用协议和原生代码，包名为 `io.github.litecast.legacy`，可与主应用并存。局域网中若有同名接收端，请修改投屏名称。同一台电视同时启用两个接收端，可能造成端口或发现冲突。
+兼容版 1.0.0 基于 LiteCast 0.3.7。[下载 ARMv7 正式版](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.0.0)。独立的 Gradle 工程与 `app` 共用协议和原生代码，包名为 `io.github.litecast.legacy`，可与主应用并存。局域网中若有同名接收端，请修改投屏名称。同一台电视同时启用两个接收端，可能造成端口或发现冲突。
 
 | 范围 | 实现情况 |
 | --- | --- |
@@ -9,12 +9,16 @@
 | 音视频 | DLNA、AirPlay URL 点播、HLS、DASH，按片源选择视频轨、音轨和文字字幕。DLNA 解析失败时有限探测格式，网络超时后间隔 1、2、4 秒尝试恢复。 |
 | 音乐 | AAC、ALAC 走原版 FFmpeg 软解，Oboe 输出。曲名、封面、进度、当前行歌词及发送端提供的 DACP 控制。在线歌词默认关闭，打开后会向歌词服务发送歌曲信息。 |
 | 电视操作 | 原生 View 重建首页和播放层。支持改名、PIN、DLNA 开关、重新连接、开机待命及停止服务。 |
-| 当前边界 | Windows 已编译调试包，未安装或运行，未确认任何机型的兼容性或持续帧率。未移植完整 Compose 设置、原版反馈流程、定时保活、原版多行歌词布局、HEVC 镜像和新版图形管线。 |
+| 当前边界 | 旧调试版在乐视 X3-43（Android 4.3）有用户实测记录。1.0.0 尚未实机复测，不保证持续帧率。未移植完整 Compose 设置、原版反馈流程、定时保活、原版多行歌词布局、HEVC 镜像和新版图形管线。 |
+
+调试版和正式版签名不同。迁移前请保存所需日志并记下设置，再卸载旧兼容版。卸载会清除应用数据。
 
 ## 镜像解码和声音
 
 默认仍请求 1080p60。镜像时按确定或上键可查看解码方式、画面尺寸和实际送显计数。系统解码无输出时，应用保留当前格式的 SPS、PPS 和最近一组从关键帧开始的连续压缩帧，用于恢复解码。缓存仅在内存中，设有字节和帧数上限。切换尺寸、丢包或断开后不回放残缺的序列。
 
+- 「接收设置 → 平滑横屏镜像」默认开启。硬解首帧出现后，按 AirPlay 时间戳差值安排入队，初始预留 36 毫秒，额外调度等待上限 64 毫秒。解码器繁忙或时间戳异常时暂停增加等待。关闭后恢复即时送入。竖屏、软件解码、DLNA 和音频不使用这个队列。
+- 节奏控制参考了 [Moonlight Android v12.1](https://github.com/moonlight-stream/moonlight-android/blob/v12.1/app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java) 的送显间隔和 [scrcpy](https://github.com/Genymobile/scrcpy/blob/master/doc/video.md#buffering) 的短缓冲思路。部分旧版 [MediaCodec](https://developer.android.com/reference/android/media/MediaCodec) 持有输出缓冲区时可能停止解码。兼容版只排队压缩包，已取出的硬解输出立即归还。
 - 已向系统解码器连续提交至少 18 帧、超过 700 毫秒没有新画面，或输入缓冲区持续不可用时，尝试交给 FFmpeg。若暂时没有完整的参考帧序列，会等待下一个可用的关键帧。单次恢复失败后避免反复重启解码器。
 - 「设置 → 镜像优先软件解码」默认关闭。软解适合最高 1080p 档，CPU 或 GPU 性能不足时实际帧率可能降低。1440p 和 2160p 仍使用系统解码。画面恢复涉及的诊断事件包括 `codec.recover`、`codec.wait-for-idr`、`software.ready` 和 `software.replayed`。
 - 旧版接收端采用 120 毫秒的音频预缓冲，向 OpenSL ES 请求 2048 帧输出队列。实际值由设备决定。相比低延迟配置，声音可能稍晚。报告中的 `audio.sample` 和 `audio.stop` 记录队列深度、裁剪、跳包、填充、缓冲耗尽、输出异常和解码错误等计数。部分系统不提供输出异常计数。
@@ -27,6 +31,7 @@
 - `litecast_log.txt` 为当前时间线，另外保留两份轮换记录，每份约 1 MiB。每条事件带本地时间、进程启动后的毫秒数、进程号和线程号。原生记录 `native.txt` 约 24 KiB，时间为 Unix 秒。最近一次未捕获的 Java 或 Kotlin 异常单独保存在 `crash.txt`，不记录异常消息正文。
 - 启动记录区分 MultiDex 加载、服务建立和界面首绘。主线程超过约 3 秒未响应、视频持续进入却无解码输出、解码调用长时间不返回、点播进度停滞时，会限频保存相关线程的 Java 堆栈。输入停止也会标记为 `source-quiet`，静止桌面同样可能出现。Surface 输出计数无法反映电视面板的实际刷新次数。
 - `rx` 为收到的镜像包数，`submitted` 为提交到解码器的数量，`surfaceFrames` 为交给显示面的帧数，`pending` 为排队数量，`inputTimeouts` 为获取解码输入缓冲区超时次数。可结合 `codec.begin`、`codec.selected`、`codec.format`、`mirror.resize` 和 `codec.released` 判断是否在切换时失去输出。解码器名称仅在 API 18 起可用。
+- `rxGaps`、`ptsGaps`、`outGaps` 分别统计收包、发送时间戳和送显之间至少 65 毫秒的间隔。静止桌面、转屏同样会产生间隔。`rxBursts`、`outBursts` 统计小于 8 毫秒的间隔。`hwPictures` 为硬解输出图像数，`hwSkipped` 为其中未交给 Surface 的数量。`codec.released` 里的 `paced` 统计计划延迟送入的包数。`software.released` 里的 `totalMs / calls` 为每次软解调用的平均耗时，含绘制，排除恢复预滚。`paintLimited` 是主动限制绘制的调用次数。
 - 日志保存在电视本机，不上传。报告含机型、系统版本、解码器名和事件时间。系统强杀、断电和原生崩溃可能只留下最后一段时间线，无法保证有完整堆栈。分享前可以先查看文本。
 - 选择「日志与缓存 → 清理…」可单独或一起清理诊断记录及歌词缓存。保留名称、画质、配对信息及其他设置。清理后新的活动会继续记入日志。
 
@@ -58,5 +63,6 @@ gradle -p legacy assembleDebug
 - `native/build.sh` 下载并核对 OpenSSL 3.4.4 与 Oboe 1.9.3 的 SHA-256，只取 Oboe 的 ARMv7 Prefab 库和头文件。`dependencies.sh` 编译 libcrypto 和 FFmpeg AAC/ALAC/H.264。`link.py` 生成 API 16 的原生动态库。
 - 修改原生代码后重新执行原生构建。更换 NDK、子模块或补丁后先清理该工程的 `legacy/build/native` 再重新生成。仅改界面时直接执行最后一条 Gradle 命令。Gradle 的 clean 也会清掉原生库。
 - 产物位于 `legacy/build/outputs/apk/debug/LiteCastLegacy-debug.apk`。调试签名仅用于开发。源码、授权和第三方版权信息沿用主项目及各依赖的许可证。
+- 正式包用 `gradle -p legacy assembleRelease` 生成，再用 Android Build Tools 的 `apksigner` 签署 `legacy/build/outputs/apk/release/LiteCastLegacy-release-unsigned.apk`。保留 API 16 所需的 v1 签名。此 Fork 兼容版公钥证书 SHA-256 为 `afa4efa5666ac5b30c103a80ce7335a0fbca11af20d973e9c7d25379c7688e2d`。签名私钥独立保存，不入库。
 
 另见 [兼容性背景与未验证事项](../docs/android-4x.md)。

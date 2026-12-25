@@ -90,9 +90,9 @@ internal class ReceiverEndpoint(
             }
             try {
                 val server = try {
-                    HttpServer(link.ip, 49595, id, { name }, "0.3.7", controller, ::log)
+                    HttpServer(link.ip, 49595, id, { name }, BuildConfig.VERSION_NAME, controller, ::log)
                 } catch (_: IOException) {
-                    HttpServer(link.ip, 0, id, { name }, "0.3.7", controller, ::log)
+                    HttpServer(link.ip, 0, id, { name }, BuildConfig.VERSION_NAME, controller, ::log)
                 }
                 http = server
                 val announcer = SsdpServer(link.ip, id, server.base() + "/description.xml", ::log)

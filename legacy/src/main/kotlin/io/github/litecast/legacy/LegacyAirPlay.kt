@@ -51,7 +51,8 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
     private var handle = 0L
     private var mdns: UsbMdnsAdvertiser? = null
     private val profile = VideoProfile.read(owner.prefs)
-    private val decoder = MirrorDecoder(profile, owner.prefs.getBoolean("software_first", false), { id, width, height, fps, software ->
+    private val decoder = MirrorDecoder(profile, owner.prefs.getBoolean("software_first", false),
+        owner.prefs.getBoolean("smooth_video", true), { id, width, height, fps, software ->
         ui {
             if (mirrorId == id && owner.mode == Mode.MIRROR) {
                 owner.videoSize = "${width}×${height}"

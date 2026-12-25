@@ -12,13 +12,18 @@ android {
         applicationId 'io.github.litecast.legacy'
         minSdk 16
         targetSdk 28
-        versionCode 4
-        versionName '0.3.7-legacy.4'
+        versionCode 5
+        versionName '1.0.0'
         multiDexEnabled true
     }
     // Smaller secondary dex files reduce cold extraction work on Dalvik.
     // Keep method names and line numbers useful for offline diagnostics.
+    buildFeatures { buildConfig true }
     buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'legacy-rules.pro'
+        }
         debug {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'legacy-rules.pro'
