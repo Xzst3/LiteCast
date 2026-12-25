@@ -12,8 +12,8 @@ android {
         applicationId 'io.github.litecast.legacy'
         minSdk 16
         targetSdk 28
-        versionCode 3
-        versionName '0.3.7-legacy.3'
+        versionCode 4
+        versionName '0.3.7-legacy.4'
         multiDexEnabled true
     }
     // Smaller secondary dex files reduce cold extraction work on Dalvik.

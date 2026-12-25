@@ -35,6 +35,13 @@ internal class MirrorDecoder(
     private var softwareErrors = 0
     private var firstUnanswered = 0L
     private var withoutOutput = 0
+    private var instance = 0
+    private var instanceStart = 0L
+    private var instanceInputs = 0
+    private var instanceOutputs = 0
+    private var instanceSyncs = 0
+    private var inputWaitMs = 0L
+    private var maxInputWaitMs = 0L
     private var lastPaint = 0L
     private var wantRescue = false
     private var attempted = false
@@ -151,16 +158,28 @@ internal class MirrorDecoder(
                 if (withHints) {
                     format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,
                         (width * height * 3 / 4).coerceIn(1024 * 1024, frameLimit))
-                    format.setInteger(MediaFormat.KEY_FRAME_RATE, profile.fps)
+                    // Moonlight Android v12.1 omits this optional decoder hint on API <23.
+                    // AirPlay negotiates its frame rate independently in LegacyAirPlay.
+                    if (android.os.Build.VERSION.SDK_INT >= 23) {
+                        format.setInteger(MediaFormat.KEY_FRAME_RATE, profile.fps)
+                    }
                     headers?.applyTo(format)
                 }
                 health.step("codec.create")
+                instance++
+                instanceStart = SystemClock.uptimeMillis()
+                instanceInputs = 0
+                instanceOutputs = 0
+                instanceSyncs = 0
+                inputWaitMs = 0
+                maxInputWaitMs = 0
                 val codec = MediaCodec.createDecoderByType("video/avc")
                 decoder = codec
                 if (android.os.Build.VERSION.SDK_INT >= 18) {
                     health.step("codec.name")
                     val name = runCatching { codec.name }.getOrNull()
-                    ReceiverLog.event("codec.selected id=$run name=$name hints=$withHints")
+                    ReceiverLog.event("codec.selected id=$run instance=$instance name=$name hints=$withHints " +
+                        "fpsHint=${format.containsKey(MediaFormat.KEY_FRAME_RATE)}")
                 }
                 health.step("codec.configure")
                 codec.configure(format, surface, null, 0)
@@ -302,13 +321,17 @@ internal class MirrorDecoder(
         val sync = history.keep(bytes, pts)
         if (wantRescue && sync && rescue("sync-arrived")) return
         health.step("codec.dequeue-input")
+        val waitStart = SystemClock.uptimeMillis()
         var idx = codec.dequeueInputBuffer(0)
-        val deadline = SystemClock.uptimeMillis() + 420
+        val deadline = waitStart + 420
         while (idx < 0 && !closing && SystemClock.uptimeMillis() < deadline) {
             output(2000)
             health.step("codec.dequeue-input")
             idx = codec.dequeueInputBuffer(4000)
         }
+        val waited = SystemClock.uptimeMillis() - waitStart
+        inputWaitMs += waited
+        maxInputWaitMs = maxOf(maxInputWaitMs, waited)
         if (idx < 0) {
             if (closing || rescue("input-timeout")) return
             health.starved()
@@ -329,6 +352,8 @@ internal class MirrorDecoder(
         if (firstTimestamp == Long.MIN_VALUE) firstTimestamp = pts
         previousUs = maxOf(previousUs + 1, (pts - firstTimestamp) / 1000L)
         codec.queueInputBuffer(idx, 0, size, previousUs, if (sync) MediaCodec.BUFFER_FLAG_SYNC_FRAME else 0)
+        instanceInputs++
+        if (sync) instanceSyncs++
         health.input()
         if (withoutOutput++ == 0) firstUnanswered = SystemClock.uptimeMillis()
         output(0)
@@ -359,6 +384,10 @@ internal class MirrorDecoder(
             if (i >= 0) {
                 val picture = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
                 if (picture) {
+                    if (++instanceOutputs == 1) {
+                        ReceiverLog.event("codec.first-picture id=$run instance=$instance size=${outWidth}x$outHeight " +
+                            "afterMs=${SystemClock.uptimeMillis() - instanceStart} queued=$instanceInputs syncs=$instanceSyncs")
+                    }
                     withoutOutput = 0
                     wantRescue = false
                 }
@@ -411,7 +440,9 @@ internal class MirrorDecoder(
             runCatching { codec.stop() }.onFailure { ReceiverLog.problem("codec.stop.error", it) }
             health.step("codec.release")
             runCatching { codec.release() }.onFailure { ReceiverLog.problem("codec.release.error", it) }
-            ReceiverLog.event("codec.released durationMs=${SystemClock.uptimeMillis() - before}")
+            ReceiverLog.event("codec.released instance=$instance durationMs=${SystemClock.uptimeMillis() - before} " +
+                "inputs=$instanceInputs syncs=$instanceSyncs pictures=$instanceOutputs " +
+                "inputWaitMs=$inputWaitMs longestInputWaitMs=$maxInputWaitMs")
         }
         health.step("await-keyframe")
     }
