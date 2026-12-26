@@ -6,7 +6,7 @@
 
 **AirPlay and DLNA for older TVs. Free, ad-free, and no account required.**
 
-[Download 1.0.0 APK (ARMv7)](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.0.0/LiteCast-Legacy-1.0.0-armv7.apk) · [Release notes and checksum](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.0.0) · [Android 4.x source](https://github.com/Xzst3/LiteCast/tree/compat/android-4x/legacy) · [中文说明](README.md)
+[Download 1.1 APK (ARMv7)](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.1/LiteCast-Legacy-1.1-armv7.apk) · [Release notes and checksum](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.1) · [Android 4.x source](https://github.com/Xzst3/LiteCast/tree/compat/android-4x/legacy) · [中文说明](README.md)
 
 </div>
 
@@ -20,15 +20,16 @@ This edition adapts [LiteCast](https://github.com/Jaqennn/LiteCast) for older TV
 | --- | --- |
 | Startup | The screen stayed black for a while on first launch. The home screen appeared much faster the next time. |
 | iPhone home screen | The TV connected and followed navigation normally. |
-| Mirroring Bilibili video | Audio played smoothly, but landscape video dropped frames at both 1080p30 and 1080p60. |
+| Mirroring Bilibili video | Hardware playback stuttered at both 1080p30 and 1080p60. With software decoding, video lagged behind audio. |
 | Bilibili's TV button | Both sessions received a 720p stream and played more smoothly than mirroring. Other sources may offer different resolutions. |
 
-These observations predate the release. The frame pacing and software decoding changes in 1.0.0 still need verification on this TV. We have no device reports for Android 4.1 or 4.2 yet.
+These observations are from earlier versions. The changes to frame pacing in 1.1 have yet to be verified on this TV. We have no device reports for Android 4.1 or 4.2 yet.
 
 ## Changes for older TVs
 
 - **Mirroring requests 1080p60 by default.** Choose 720p, 1080p, 1440p or 2160p at 30 or 60 fps under 画质. Actual frame rates depend on the sender, network and TV.
-- **Landscape smoothing** uses video timestamps to space out frames during hardware decoding. Turn off 平滑横屏镜像 under 设置 if you prefer lower latency.
+- **Landscape smoothing** adjusts buffering to space out frames that arrive in bursts before hardware decoding. Turn off 平滑横屏镜像 under 设置 if you prefer lower latency.
+- **Wi-Fi mirroring** requests high-performance mode only while screen mirroring is active.
 - **FFmpeg software decoding** can take over if the hardware decoder stops producing frames. Enable 镜像优先软件解码 under 设置 to try software decoding first, up to 1080p.
 - **Audio buffering** uses a 120 ms target to reduce interruptions.
 - **Playback details** show the decoder, resolution and frame rate sent to the display. Press OK or Up while mirroring to view them.
@@ -36,7 +37,7 @@ These observations predate the release. The frame pacing and software decoding c
 
 ## Install and cast
 
-1. Copy the [APK](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.0.0/LiteCast-Legacy-1.0.0-armv7.apk) to a USB drive, plug it into the TV and open the file in the TV's file manager.
+1. Copy the [APK](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.1/LiteCast-Legacy-1.1-armv7.apk) to a USB drive, plug it into the TV and open the file in the TV's file manager.
 2. Connect the phone and TV to the same local network and open **轻投 · 兼容版** on the TV.
 3. Choose **轻投** in your video app's cast menu or in iPhone Screen Mirroring. LiteCast also receives AirPlay video and music. During music playback, it can show album art, track titles and the current lyric line.
 
