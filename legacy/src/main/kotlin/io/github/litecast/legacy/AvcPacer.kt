@@ -6,60 +6,125 @@ import android.os.SystemClock
 import java.util.ArrayDeque
 
 /**
- * Smooth short TCP bursts before OMX. The decoder Looper owns this queue. Entries still
- * count towards MirrorDecoder's frame and byte limits, and no codec buffers are held here.
- * Only deltas of the AirPlay clock are meaningful on Android's uptime clock.
+ * Pace compressed frames on the decoder Looper, before acquiring any OMX buffers.
+ * The existing pending byte/packet limits include this queue. Only timestamp deltas
+ * are transferred from AirPlay's clock to Handler's uptime clock.
  */
 internal class AvcPacer(
     private val handler: Handler,
+    private val fps: Int,
     private val deliver: (ByteArray, Long) -> Unit,
     private val done: (Int) -> Unit,
     private val gap: () -> Unit
 ) : Runnable {
     private class Packet(val data: ByteArray, val pts: Long, val due: Long, var gapAfter: Boolean = false)
     private val queue = ArrayDeque<Packet>()
-    private var anchorNs = 0L
-    private var anchorMs = 0L
-    private var lastNs = 0L
-    var delayed = 0
-        private set
-    var resyncs = 0
-        private set
     val depth get() = queue.size
 
-    // Never wait on a timestamp jump, a bad clock, or an overloaded decoder.
-    private fun deadline(pts: Long, arrived: Long, enabled: Boolean): Long {
-        if (!enabled || pts <= 0L || pts <= lastNs || (lastNs != 0L && pts - lastNs > 250_000_000L)) {
-            if (lastNs != 0L) resyncs++
-            lastNs = 0L
+    private var lastPts = 0L
+
+    // mediaNs follows sender time. plannedNs is the separate, bounded submission
+    // clock. Never feed a single packet's delay limit back into the sender clock.
+    private var mediaNs = 0L
+    private var plannedNs = 0L
+    private var lastArrival = 0L
+    private var lastSent = 0L
+    private var intervalNs = 1_000_000_000L / fps
+    private var spread = 0
+    private var peakRxGap = 0L
+    private var reserveMs = BASE_MS
+    private var decayAt = 0L
+    private var delayed = 0
+    private var late = 0
+    private var jumps = 0
+    private var badPts = 0
+    private var bypasses = 0
+    private var clipped = 0
+    private var peakDelay = 0L
+    private var maxWakeLate = 0L
+
+    /**
+     * One long PTS interval often occurs in the middle of a burst, on a
+     * different packet than the long receive interval. Follow the average
+     * cadence and slew toward the media clock instead of reproducing both gaps.
+     */
+    private fun deadline(pts: Long, arrived: Long, enabled: Boolean, busy: Boolean): Long {
+        val nowNs = arrived * MS
+        val elapsed = arrived - lastArrival
+        val delta = if (pts > 0L && lastPts > 0L) pts - lastPts else 0L
+        val first = lastArrival == 0L
+        if (!first) peakRxGap = maxOf(peakRxGap, elapsed)
+        lastArrival = arrived
+        lastPts = pts
+
+        // Real pauses, seeks or heavy ingress backpressure should resume immediately.
+        if (!enabled || first || elapsed > 650L || delta > 800 * MS || delta < -250 * MS) {
+            if (!enabled) bypasses++ else if (!first) jumps++
+            mediaNs = nowNs
+            plannedNs = nowNs
+            intervalNs = 1_000_000_000L / fps
+            reserveMs = BASE_MS
+            decayAt = 0
             return arrived
         }
-        if (lastNs == 0L) {
-            anchorNs = pts
-            anchorMs = arrived + 36
+        if (delta <= 0L) badPts++
+        val step = if (delta > 0L) delta else intervalNs
+        mediaNs += step
+        val skew = nowNs - mediaNs
+        if (skew !in -750 * MS..750 * MS) {
+            // Re-anchor an unreliable sender without emptying the compressed queue.
+            mediaNs = nowNs
+            jumps++
+        } else {
+            mediaNs += skew.coerceIn(-MS, MS)
         }
-        lastNs = pts
-        val due = anchorMs + (pts - anchorNs) / 1_000_000L
-        if (due < arrived - 80 || due > arrived + 120) {
-            lastNs = 0L
-            resyncs++
-            return arrived
+
+        // A gap in a video burst contributes to the following frames' average
+        // interval. Isolated missing/duplicate timestamps use the previous rate.
+        val irregular = elapsed >= 65 || step >= 65 * MS
+        if (irregular && !busy) {
+            reserveMs = minOf(MAX_RESERVE_MS, reserveMs + 24)
+            decayAt = arrived + 1600
+        } else if (reserveMs > BASE_MS && arrived >= decayAt) {
+            reserveMs -= minOf(4L, reserveMs - BASE_MS)
+            decayAt = arrived + 120
         }
-        // Keep a small reserve after a late packet without moving the whole stream
-        // back on every jitter spike. Rebase gradually to accommodate clock drift.
-        if (due < arrived + 12) anchorMs++
-        if (due > arrived + 56) anchorMs--
-        return due.coerceIn(arrived, arrived + 64)
+        val observation = step.coerceIn(8 * MS, 300 * MS)
+        intervalNs += (observation - intervalNs) / 20
+        intervalNs = intervalNs.coerceIn(16 * MS, 50 * MS)
+
+        val target = if (busy) BASE_MS else reserveMs
+        val projected = plannedNs + intervalNs
+        val correction = (mediaNs + target * MS - projected) / 16
+        val limit = intervalNs / 6
+        var next = projected + correction.coerceIn(-limit, limit)
+        if (busy) next = minOf(next, projected - intervalNs / 10)
+        if (next < nowNs) {
+            late++
+            next = nowNs
+        }
+        if (next > nowNs + MAX_WAIT_MS * MS) {
+            clipped++
+            next = nowNs + MAX_WAIT_MS * MS
+        }
+        plannedNs = next
+        return (next + MS / 2) / MS
     }
 
-    /** True transfers ownership to the queue. Even unpaced frames must stay in order. */
-    fun defer(data: ByteArray, pts: Long, arrived: Long, enabled: Boolean): Boolean {
-        val due = deadline(pts, arrived, enabled)
+    /** True transfers ownership to the queue. Bypassed packets cannot overtake it. */
+    fun defer(data: ByteArray, pts: Long, arrived: Long, enabled: Boolean, busy: Boolean): Boolean {
+        val due = maxOf(deadline(pts, arrived, enabled, busy), queue.peekLast()?.due ?: 0L)
         val now = SystemClock.uptimeMillis()
-        if (queue.isEmpty() && due <= now) return false
+        if (queue.isEmpty() && due <= now && (!enabled || now - lastSent >= 10 || now - due >= 100)) {
+            lastSent = now
+            return false
+        }
         if (queue.isEmpty() && !handler.postAtTime(this, due)) return false
         queue.addLast(Packet(data, pts, due))
-        if (due > now) delayed++
+        if (due > now) {
+            delayed++
+            peakDelay = maxOf(peakDelay, due - arrived)
+        }
         return true
     }
 
@@ -71,7 +136,17 @@ internal class AvcPacer(
     override fun run() {
         while (queue.isNotEmpty()) {
             val due = queue.first.due
-            if (due > SystemClock.uptimeMillis() && handler.postAtTime(this, due)) return
+            val now = SystemClock.uptimeMillis()
+            // After an OMX stall do not feed all overdue packets in one Looper
+            // turn. Bound recovery time so large backlogs can still drain.
+            val earliest = if (depth < 16 && now - due < 100) lastSent + 10 else due
+            val wake = maxOf(due, earliest)
+            if (wake > now && handler.postAtTime(this, wake)) {
+                if (wake > due) spread++
+                return
+            }
+            maxWakeLate = maxOf(maxWakeLate, now - due)
+            lastSent = now
             val packet = queue.removeFirst()
             try {
                 deliver(packet.data, packet.pts)
@@ -82,11 +157,37 @@ internal class AvcPacer(
         }
     }
 
+    fun summary() = "paced=$delayed reserveMs=$reserveMs maxDelayMs=$peakDelay wakeLateMs=$maxWakeLate " +
+        "late=$late ptsJump=$jumps ptsInvalid=$badPts bypass=$bypasses capped=$clipped waiting=$depth " +
+        "intervalUs=${intervalNs / 1000} spread=$spread peakRxGapMs=$peakRxGap"
+
     fun clear() {
         handler.removeCallbacks(this)
         while (queue.isNotEmpty()) done(queue.removeFirst().data.size)
-        lastNs = 0L
+        lastPts = 0
+        mediaNs = 0
+        plannedNs = 0
+        lastArrival = 0
+        lastSent = 0
+        spread = 0
+        peakRxGap = 0
+        intervalNs = 1_000_000_000L / fps
+        reserveMs = BASE_MS
+        decayAt = 0
         delayed = 0
-        resyncs = 0
+        late = 0
+        jumps = 0
+        badPts = 0
+        bypasses = 0
+        clipped = 0
+        peakDelay = 0
+        maxWakeLate = 0
+    }
+
+    private companion object {
+        const val MS = 1_000_000L
+        const val BASE_MS = 42L
+        const val MAX_RESERVE_MS = 120L
+        const val MAX_WAIT_MS = 216L
     }
 }

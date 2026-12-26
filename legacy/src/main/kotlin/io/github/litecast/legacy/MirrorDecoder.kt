@@ -32,7 +32,7 @@ internal class MirrorDecoder(
     private val health = MirrorHealth(pending, pendingBytes)
     private val gate = MirrorFrameGate(frameLimit)
     private val history = AvcHistory(frameLimit)
-    private val pacer: AvcPacer = AvcPacer(handler, { bytes, pts ->
+    private val pacer: AvcPacer = AvcPacer(handler, profile.fps, { bytes, pts ->
         if (!closing && run != 0L) {
             try { submit(bytes, pts) } catch (e: Exception) { failed(e) }
         }
@@ -54,6 +54,17 @@ internal class MirrorDecoder(
     private var inputWaitMs = 0L
     private var maxInputWaitMs = 0L
     private var lastPaint = 0L
+    private val pulse = AvcDisplayPulse(::onDisplayTick)
+    private var lastReleaseAt = 0L
+    private var lastOutputUs = -1L
+    private var pressureSince = 0L
+    private var maxLead = 0
+    private var maxLeadUs = 0L
+    private var longWaits = 0
+    private var pressurePaints = 0
+    private var outputGaps = 0
+    private var maxReleaseMs = 0L
+    private var lastNotice = 0L
     private var wantRescue = false
     private var attempted = false
     private var rescuedSize: Pair<Int, Int>? = null
@@ -67,11 +78,43 @@ internal class MirrorDecoder(
     private var decoder: MediaCodec? = null
     private var inputs: Array<ByteBuffer>? = null
     private val info = MediaCodec.BufferInfo()
+    // Short input bursts and normal decoder reorder depth should not cause
+    // repeated 10 ms releases. A blocked input has its own immediate drain path.
+    private fun underPressure(): Boolean {
+        val count = instanceInputs - instanceOutputs
+        val span = previousUs - lastOutputUs
+        val growing = count >= 10 && (if (lastOutputUs >= 0L)
+            span in 200_000L..1_000_000L else count >= 14)
+        if (!growing && count < 20) {
+            pressureSince = 0L
+            return false
+        }
+        val now = SystemClock.uptimeMillis()
+        if (pressureSince == 0L) pressureSince = now
+        return count >= 20 || now - pressureSince >= 80
+    }
+
+    private fun onDisplayTick() {
+        if (closing || decoder == null || !smooth) return
+        try { output(0, onPulse = true) } catch (e: Exception) { failed(e) }
+    }
+
+    private fun pollDelay(): Long {
+        if (!smooth) return if (profile.fps == 60) 5L else 10L
+        val now = SystemClock.uptimeMillis()
+        val pressure = underPressure()
+        if (!pressure && pulse.recent(now)) return 8L
+        // Wake at the next eligible release instead of rounding the guard up
+        // to another 5 or 10 ms poll. Never sleep inside the codec callback.
+        val remaining = lastReleaseAt + (if (pressure) 10 else 12) - now
+        return if (remaining > 0) remaining else 4L
+    }
+
     private val drain = object : Runnable {
         override fun run() {
             if (decoder == null) return
             try { output(0) } catch (e: Exception) { failed(e); return }
-            handler.postDelayed(this, if (profile.fps == 60) 5L else 10L)
+            if (!closing && decoder != null) handler.postDelayed(this, pollDelay())
         }
     }
 
@@ -144,9 +187,11 @@ internal class MirrorDecoder(
                 } else {
                     // Prime OMX immediately. Only pace established landscape streams, and
                     // stop adding delay if real work has piled up behind an OMX call.
-                    val pace = smooth && decoder != null && instanceOutputs > 0 &&
-                        pending.get() - pacer.depth < 8 && pending.get() < 16
-                    if (pace || pacer.depth > 0) deferred = pacer.defer(bytes, pts, arrived, pace)
+                    val active = smooth && decoder != null && instanceOutputs > 0
+                    if (active || pacer.depth > 0) {
+                        val allow = active && pending.get() - pacer.depth < 14 && pending.get() < 24
+                        deferred = pacer.defer(bytes, pts, arrived, allow, underPressure())
+                    }
                     if (!deferred) submit(bytes, pts)
                 }
             } catch (e: Exception) { failed(e) }
@@ -192,6 +237,16 @@ internal class MirrorDecoder(
                 instanceOutputs = 0
                 instanceSyncs = 0
                 lastPaint = 0
+                lastReleaseAt = 0
+                lastOutputUs = -1L
+                pressureSince = 0L
+                maxLead = 0
+                maxLeadUs = 0L
+                maxReleaseMs = 0L
+                longWaits = 0
+                pressurePaints = 0
+                outputGaps = 0
+                lastNotice = instanceStart
                 inputWaitMs = 0
                 maxInputWaitMs = 0
                 val codec = MediaCodec.createDecoderByType("video/avc")
@@ -231,6 +286,7 @@ internal class MirrorDecoder(
             }
             health.step("codec.buffers")
             inputs = codec.inputBuffers
+            if (smooth) pulse.start()
             health.codec(true)
             ReceiverLog.event("codec.ready id=$run setupMs=${SystemClock.elapsedRealtime() - since} " +
                 "inputBuffers=${inputs?.size} csdBytes=$skip")
@@ -364,6 +420,7 @@ internal class MirrorDecoder(
             idx = codec.dequeueInputBuffer(4000)
         }
         val waited = SystemClock.uptimeMillis() - waitStart
+        if (waited >= 16) longWaits++
         inputWaitMs += waited
         maxInputWaitMs = maxOf(maxInputWaitMs, waited)
         if (idx < 0) {
@@ -387,6 +444,8 @@ internal class MirrorDecoder(
         previousUs = maxOf(previousUs + 1, (pts - firstTimestamp) / 1000L)
         codec.queueInputBuffer(idx, 0, size, previousUs, if (sync) MediaCodec.BUFFER_FLAG_SYNC_FRAME else 0)
         instanceInputs++
+        maxLead = maxOf(maxLead, instanceInputs - instanceOutputs)
+        if (smooth) pulse.onInput()
         if (sync) instanceSyncs++
         health.input()
         if (withoutOutput++ == 0) firstUnanswered = SystemClock.uptimeMillis()
@@ -395,14 +454,24 @@ internal class MirrorDecoder(
             rescue("input-without-output")
         }
     }
-    private fun output(waitUs: Long) {
+    private fun timing() = "inFlight=${instanceInputs - instanceOutputs} peakInFlight=$maxLead " +
+        "peakPtsSpanMs=${maxLeadUs / 1000} waits16=$longWaits maxReleaseMs=$maxReleaseMs " +
+        "catchUp=$pressurePaints gaps65=$outputGaps " + pulse.summary() + " " + pacer.summary()
+
+    private fun output(waitUs: Long, onPulse: Boolean = false) {
         val codec = decoder ?: return
         var timeout = waitUs
         repeat(16) {
-            // Avoid two immediate Surface releases inside one refresh. Never keep a
-            // dequeued output buffer, and drain immediately when input is blocked.
-            if (smooth && waitUs == 0L && lastPaint != 0L && pending.get() - pacer.depth < 5 &&
-                SystemClock.uptimeMillis() - lastPaint < 12) return
+            // Gate before dequeue, never hold a vendor output buffer until vsync.
+            // The first picture, a blocked OMX input, or severe ingress backlog
+            // always bypasses this gate. A missing display clock falls back to polling.
+            val pressure = smooth && underPressure()
+            if (smooth && waitUs == 0L && lastReleaseAt != 0L && pending.get() - pacer.depth < 14) {
+                val now = SystemClock.uptimeMillis()
+                if (!onPulse && !pressure && pulse.recent(now)) return
+                val gap = if (pressure) 10L else 12L
+                if (now - lastReleaseAt < gap) return
+            }
             health.step("codec.dequeue-output")
             val i = codec.dequeueOutputBuffer(info, timeout)
             health.step("streaming")
@@ -426,17 +495,40 @@ internal class MirrorDecoder(
                         ReceiverLog.event("codec.first-picture id=$run instance=$instance size=${outWidth}x$outHeight " +
                             "afterMs=${SystemClock.uptimeMillis() - instanceStart} queued=$instanceInputs syncs=$instanceSyncs")
                     }
+                    val pts = info.presentationTimeUs
+                    if (pts in 0L..previousUs && pts > lastOutputUs) {
+                        lastOutputUs = pts
+                        val span = previousUs - pts
+                        if (span <= 1_000_000L) maxLeadUs = maxOf(maxLeadUs, span)
+                    }
                     withoutOutput = 0
                     wantRescue = false
                 }
                 val backlog = pending.get() - pacer.depth
-                val render = target?.isValid == true && picture &&
-                    (backlog < 5 || SystemClock.uptimeMillis() - lastPaint >= (if (smooth) 13L else 24L))
+                val before = SystemClock.uptimeMillis()
+                val paint = if (smooth) backlog < 14 || before - lastReleaseAt >= 10
+                            else backlog < 5 || before - lastPaint >= 24
+                val render = target?.isValid == true && picture && paint
                 if (picture) health.picture(render)
                 health.step("codec.release-output")
                 codec.releaseOutputBuffer(i, render)
                 health.step("streaming")
-                if (render) rendered()
+                val after = SystemClock.uptimeMillis()
+                maxReleaseMs = maxOf(maxReleaseMs, after - before)
+                if (render) {
+                    if (lastPaint != 0L && after - lastPaint >= 65) outputGaps++
+                    if (pressure && !onPulse) pressurePaints++
+                    // Time the gap from the start of release. Surface blocking already
+                    // consumes part of the display interval on synchronous OMX devices.
+                    lastReleaseAt = before
+                    rendered()
+                    if (smooth && after - lastNotice >= 5000) {
+                        ReceiverLog.event("codec.timing id=$run instance=$instance " + timing())
+                        lastNotice = after
+                    }
+                    // Retry the blocked input after one picture, even if several are ready.
+                    if (smooth && (waitUs > 0L || backlog < 14)) return
+                }
             }
         }
     }
@@ -460,7 +552,8 @@ internal class MirrorDecoder(
     }
     private fun release(keepQueue: Boolean = false) {
         handler.removeCallbacks(drain)
-        val pacing = "paced=${pacer.delayed} clockResets=${pacer.resyncs} waiting=${pacer.depth}"
+        val pacing = if (decoder != null) timing() else ""
+        pulse.stop()
         if (!keepQueue) pacer.clear()
         history.clear()
         withoutOutput = 0

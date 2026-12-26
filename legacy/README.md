@@ -1,6 +1,6 @@
 # 轻投 · Android 4.x 兼容版
 
-[下载 Android 4.x 兼容版](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.0.0)
+[下载 Android 4.x 兼容版](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.1)
 
 兼容版基于 LiteCast 0.3.7，使用独立的 Gradle 工程，与主应用共用协议和原生代码。两个应用可以同时安装。为避免端口冲突，建议同一台电视只开启一个接收端。
 
@@ -13,13 +13,15 @@
 | 电视操作 | 原生 View 重建首页和播放层。支持改名、PIN、DLNA 开关、重新连接、开机待命及停止服务。 |
 | 功能限制 | 暂不支持 HEVC 镜像、定时保活、原版反馈流程和多行歌词布局。设置菜单和图形渲染也与原版有所不同。 |
 
-发布前在乐视 X3-43（Android 4.3）上试用时，iPhone 桌面镜像正常，横屏看视频仍会掉帧。B 站内置的 DLNA 投屏更流畅。1.0.0 的镜像改进尚待实机复测。
+在乐视 X3-43（Android 4.3）上，旧版 iPhone 桌面镜像正常，横屏播放视频时硬解仍会间歇性停顿，软解画面明显落后于声音。B 站内置的 DLNA 投屏更流畅。1.1 的改动尚待实机验证。
 
 ## 镜像解码和声音
 
 镜像默认请求 1080p60。按遥控器的确定键或上方向键，可查看解码方式、画面尺寸和送显帧率。为应对系统解码器停止输出的情况，应用会缓存当前格式的 SPS、PPS 和从最近一个关键帧开始的连续压缩帧。缓存仅在内存中，设有字节和帧数上限。切换尺寸、丢包或断开后不回放残缺的序列。
 
-- 「接收设置 → 平滑横屏镜像」默认开启。硬解首帧出现后，按 AirPlay 时间戳差值安排入队，初始预留 36 毫秒，额外调度等待上限 64 毫秒。解码器繁忙或时间戳异常时暂停增加等待。关闭后恢复即时送入。竖屏、软件解码、DLNA 和音频不使用这个队列。
+- 「接收设置 → 平滑横屏镜像」默认开启。横屏硬解出首帧后，应用按近期视频时间戳估计平均帧间隔，把成批到达的帧分开送入解码器。缓冲目标从 42 毫秒起，遇到抖动最多升至 120 毫秒。单包计划等待上限为 216 毫秒，实际延迟还包括网络、线程调度和解码耗时。
+- 正常播放时，解码线程跟随屏幕刷新回调取帧。回调迟到、持续积压或输入受阻时，解码线程主动取帧。关闭此设置后恢复即时送入和定时取帧。竖屏、软件解码、DLNA 和音频不使用这套调度。
+- 通过无线网络镜像时，应用尝试请求 Wi-Fi 高性能模式，结束镜像后释放。系统不支持时仍可继续播放。
 - 节奏控制参考了 [Moonlight Android v12.1](https://github.com/moonlight-stream/moonlight-android/blob/v12.1/app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java) 的送显间隔和 [scrcpy](https://github.com/Genymobile/scrcpy/blob/master/doc/video.md#buffering) 的短缓冲思路。部分旧版 [MediaCodec](https://developer.android.com/reference/android/media/MediaCodec) 持有输出缓冲区时可能停止解码。兼容版只排队压缩包，已取出的硬解输出立即归还。
 - 已向系统解码器连续提交至少 18 帧、超过 700 毫秒没有新画面，或输入缓冲区持续不可用时，尝试交给 FFmpeg。若暂时没有完整的参考帧序列，会等待下一个可用的关键帧。单次恢复失败后避免反复重启解码器。
 - 「接收设置 → 镜像优先软件解码」默认关闭。软解适合最高 1080p 档，CPU 或 GPU 性能不足时实际帧率可能降低。1440p 和 2160p 仍使用系统解码。画面恢复涉及的诊断事件包括 `codec.recover`、`codec.wait-for-idr`、`software.ready` 和 `software.replayed`。
@@ -34,6 +36,8 @@
 - 启动记录区分 MultiDex 加载、服务建立和界面首绘。主线程超过约 3 秒未响应、视频持续进入却无解码输出、解码调用长时间不返回、点播进度停滞时，会限频保存相关线程的 Java 堆栈。输入停止也会标记为 `source-quiet`，静止桌面同样可能出现。Surface 输出计数无法反映电视面板的实际刷新次数。
 - `rx` 为收到的镜像包数，`submitted` 为提交到解码器的数量，`surfaceFrames` 为交给显示面的帧数，`pending` 为排队数量，`inputTimeouts` 为获取解码输入缓冲区超时次数。可结合 `codec.begin`、`codec.selected`、`codec.format`、`mirror.resize` 和 `codec.released` 判断是否在切换时失去输出。解码器名称仅在 API 18 起可用。
 - `rxGaps`、`ptsGaps`、`outGaps` 分别统计收包、发送时间戳和送显之间至少 65 毫秒的间隔。静止桌面、转屏同样会产生间隔。`rxBursts`、`outBursts` 统计小于 8 毫秒的间隔。`hwPictures` 为硬解输出图像数，`hwSkipped` 为其中未交给 Surface 的数量。`codec.released` 里的 `paced` 统计计划延迟送入的包数。`software.released` 里的 `totalMs / calls` 为每次软解调用的平均耗时，含绘制，排除恢复预滚。`paintLimited` 是主动限制绘制的调用次数。
+- `mirror.timing` 按约 5 秒的时间窗口汇总镜像数据。`srcGap` 和 `rxGap` 分别统计发送时间戳和接收端原生回调间隔达到 65 毫秒的次数。`rxOnly` 表示只有接收间隔过长，可能与网络、接收线程或处理耗时有关。`cbMaxMs` 是本窗口最长回调耗时。
+- `codec.timing` 记录当前硬解实例的累计数据。`inFlight` 是送入和输出计数之差，可能包含解码器内部重排。`waits16` 统计等待输入至少 16 毫秒的次数，`gaps65` 统计向 Surface 送帧间隔达到 65 毫秒的次数，`vsyncLong` 统计刷新回调间隔超过 25 毫秒的次数。`peakRxGapMs` 记录参与平滑调度的帧之间最长的接收间隔，`intervalUs` 是当前估算的平均帧间隔。这些数据无法直接给出电视实际丢帧数。
 - 日志保存在电视本机，不上传。报告含机型、系统版本、解码器名和事件时间。系统强杀、断电和原生崩溃可能只留下最后一段时间线，无法保证有完整堆栈。分享前可以先查看文本。
 - 选择「日志与缓存 → 清理…」可单独或一起清理诊断记录及歌词缓存。保留名称、画质、配对信息及其他设置。清理后新的活动会继续记入日志。
 

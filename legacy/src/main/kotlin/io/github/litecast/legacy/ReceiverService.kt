@@ -4,6 +4,7 @@ package io.github.litecast.legacy
 import android.app.*
 import android.content.*
 import android.net.ConnectivityManager
+import android.net.wifi.WifiManager
 import android.os.*
 import android.util.Log
 import android.view.SurfaceView
@@ -99,6 +100,7 @@ internal class ReceiverService : Service(), AvTransport.Host {
     private var stopped = false
     private var air: LegacyAirPlay? = null
     private var activeLink: Link? = null
+    private var mirrorWifi: WifiManager.WifiLock? = null
     val position: Long get() {
         player?.let { return it.currentPosition.coerceAtLeast(0) }
         if (mode != Mode.MUSIC || musicPaused || musicTotal <= 0) return musicMs
@@ -244,8 +246,29 @@ internal class ReceiverService : Service(), AvTransport.Host {
         resetPlayer()
         mode = next
         title = if (next == Mode.MUSIC) "AirPlay 音乐" else "屏幕镜像"
-        if (next == Mode.MIRROR) air?.surface(output?.holder?.surface)
+        if (next == Mode.MIRROR) {
+            air?.surface(output?.holder?.surface)
+            keepMirrorWifiActive()
+        }
         foreground()
+    }
+
+    // Multicast discovery and streaming use different locks. Request high
+    // performance only while mirroring on Wi-Fi, never for Ethernet or standby.
+    @Suppress("DEPRECATION")
+    private fun keepMirrorWifiActive() {
+        val link = activeLink ?: return
+        if (mirrorWifi != null || !link.name.matches(Regex("(wlan|wifi|ra|tiwlan)[a-zA-Z0-9_.-]*"))) return
+        try {
+            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+            val lock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "LiteCast:mirror")
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            mirrorWifi = lock
+            ReceiverLog.event("mirror.wifi highPerf=${lock.isHeld}")
+        } catch (e: RuntimeException) {
+            ReceiverLog.event("mirror.wifi unavailable=${e.javaClass.simpleName}")
+        }
     }
     fun track(data: TrackInfo) {
         if (mode != Mode.MUSIC) return
@@ -508,6 +531,8 @@ internal class ReceiverService : Service(), AvTransport.Host {
         screen?.castEnded()
     }
     private fun resetPlayer() {
+        mirrorWifi?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }
+        mirrorWifi = null
         lastPosition = -1L
         lastStall = 0L
         main.removeCallbacks(tick)

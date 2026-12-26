@@ -6,7 +6,7 @@
 
 **给老电视装上 AirPlay 和 DLNA。免费、无广告，无需登录。**
 
-[下载 1.0.0 APK（ARMv7）](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.0.0/LiteCast-Legacy-1.0.0-armv7.apk) · [发布说明与校验文件](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.0.0) · [兼容版源码](https://github.com/Xzst3/LiteCast/tree/compat/android-4x/legacy) · [English](README.en.md)
+[下载 1.1 APK（ARMv7）](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.1/LiteCast-Legacy-1.1-armv7.apk) · [发布说明与校验文件](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.1) · [兼容版源码](https://github.com/Xzst3/LiteCast/tree/compat/android-4x/legacy) · [English](README.en.md)
 
 </div>
 
@@ -20,15 +20,16 @@
 | --- | --- |
 | 打开应用 | 首次启动时黑屏了一段时间，随后进入首页。再次启动明显更快。 |
 | iPhone 桌面镜像 | 连接正常，电视能跟随手机操作更新画面。 |
-| 镜像播放 B 站视频 | 声音连贯，但横屏播放 1080p 视频时，30 帧和 60 帧两档都能看到明显掉帧。 |
+| 镜像播放 B 站视频 | 横屏硬解在 1080p30 和 1080p60 下都出现过停顿。软解时画面明显落后于声音。 |
 | B 站内置投屏 | 两次都收到 720p 片源，播放比屏幕镜像流畅。其他视频的清晰度取决于片源。 |
 
-以上是发布前的实测结果。1.0.0 调整了横屏镜像和软件解码，改善程度还需在这台电视上复测。Android 4.1 和 4.2 暂无实机反馈。
+以上是旧版在这台电视上的表现。1.1 调整了横屏硬解的送帧节奏，尚未在这台电视上验证。Android 4.1 和 4.2 暂无实机反馈。
 
 ## 兼容版有哪些改进
 
 - **镜像默认请求 1080p60**。首页「画质」提供 720p、1080p、1440p 和 2160p，每档可选 30 或 60 帧。实际帧率受手机、网络和电视性能影响。
-- **横屏镜像默认开启平滑处理**。硬解时，应用根据视频时间戳安排每一帧的解码时间，缓解画面忽快忽慢的问题。需要更快的操作响应时，可在「设置」中关闭「平滑横屏镜像」。
+- **横屏镜像默认开启平滑处理**。应用根据到帧间隔调整缓冲，把集中到达的视频帧分开送入硬解。需要更快的操作响应时，可在「设置」中关闭「平滑横屏镜像」。
+- **无线镜像期间**，应用尝试开启 Wi-Fi 高性能模式，结束镜像后释放。
 - 硬解长时间没有画面时，应用会尝试切换到 **FFmpeg 软解**。也可以在「设置」中开启「镜像优先软件解码」，最高支持 1080p。
 - **音频预留 120 毫秒缓冲**，缓解声音断续的问题。
 - 镜像时按遥控器的 **确定键或上方向键**，可查看解码方式、分辨率和送显帧率。
@@ -36,7 +37,7 @@
 
 ## 安装与使用
 
-1. 把 [APK 安装包](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.0.0/LiteCast-Legacy-1.0.0-armv7.apk) 复制到 U 盘，插入电视，用文件管理器打开安装。
+1. 把 [APK 安装包](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.1/LiteCast-Legacy-1.1-armv7.apk) 复制到 U 盘，插入电视，用文件管理器打开安装。
 2. 将手机和电视连到同一局域网，在电视上打开「轻投 · 兼容版」。
 3. 从视频 App 的投屏列表或 iPhone 的「屏幕镜像」中选择「轻投」。轻投也支持 AirPlay 视频和音乐，播放音乐时可显示封面、歌名和当前歌词。
 
