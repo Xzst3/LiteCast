@@ -14,6 +14,26 @@
 - **解决方式**：说明根因定位与具体实现方案。
 -->
 
+## 1.2
+
+**轻投 Android 4.x 兼容版** · [下载 v1.2 APK（ARMv7）](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.2/LiteCast-Legacy-1.2-armv7.apk)
+
+适用于 Android 4.1 及以上、支持 32 位 ARMv7 应用的电视和盒子。沿用原签名，可直接覆盖升级并保留设置。
+
+### 音乐播放页与四行歌词
+
+- **问题现象**　旧版封面较小，只能查看当前一句歌词，远距离观看时不容易跟读。
+- **涉及机型与系统**　适用于兼容版支持的设备，包括乐视 X3-43（Android 4.3，API 18）。v1.2 尚未在电视上实测。
+- **解决方式**　参考 [Hoax TV](https://github.com/Xzst3/NiSA-Launcher/tree/61d3fc6bb8b35eb0fccff8b4af21e9f754748b2b/hoax-tv) 的布局，放大封面和进度条，增加封面取色、星光和渐变波形。歌词按播放时间滚动，最多显示四行，当前句高亮。没有匹配歌词时自动收起歌词区。
+
+在「设置」中勾选「在线歌词」并保存，应用会将曲目信息发送给歌词服务。该选项默认关闭。星光和波形是装饰动画，无需录音权限。
+
+### 应用详情
+
+- **问题现象**　电视端缺少查看当前版本和更新说明的入口。
+- **涉及机型与系统**　兼容版全部设备。
+- **解决方式**　在「设置」右上角选择「详情」，可查看应用版本、电视型号、Android 系统版本及历次更新说明。
+
 ## 1.1
 
 **轻投 Android 4.x 兼容版** · [下载 1.1 APK（ARMv7）](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.1/LiteCast-Legacy-1.1-armv7.apk)

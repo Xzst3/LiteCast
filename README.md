@@ -6,7 +6,7 @@
 
 **给老电视装上 AirPlay 和 DLNA。免费、无广告，无需登录。**
 
-[下载 1.1 APK（ARMv7）](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.1/LiteCast-Legacy-1.1-armv7.apk) · [发布说明与校验文件](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.1) · [兼容版源码](https://github.com/Xzst3/LiteCast/tree/compat/android-4x/legacy) · [English](README.en.md)
+[下载 1.2 APK（ARMv7）](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.2/LiteCast-Legacy-1.2-armv7.apk) · [发布说明与校验文件](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.2) · [兼容版源码](https://github.com/Xzst3/LiteCast/tree/compat/android-4x/legacy) · [English](README.en.md)
 
 </div>
 
@@ -23,7 +23,18 @@
 | 镜像播放 B 站视频 | 横屏硬解在 1080p30 和 1080p60 下都出现过停顿。软解时画面明显落后于声音。 |
 | B 站内置投屏 | 两次都收到 720p 片源，播放比屏幕镜像流畅。其他视频的清晰度取决于片源。 |
 
-以上是旧版在这台电视上的表现。1.1 调整了横屏硬解的送帧节奏，尚未在这台电视上验证。Android 4.1 和 4.2 暂无实机反馈。
+以上是旧版在这台电视上的表现。v1.2 主要更新了音乐播放页，尚未在电视上实测。Android 4.1 和 4.2 暂无实机反馈。
+
+## 音乐播放页
+
+![轻投 v1.2 四行歌词播放页设计预览](docs/screenshots/litecast-music-v1.2.png)
+
+*设计预览使用示例封面和歌词。实际显示取决于发送端提供的曲目信息和歌词匹配结果。*
+
+- **四行同步歌词**　进入「设置」，开启「在线歌词」并保存。匹配成功后，当前句高亮，歌词随播放进度滚动。该功能默认关闭，启用后会把曲目信息发送给歌词服务。
+- **封面与波形**　背景随封面变色。未收到封面时，显示内置落日插画。星光和波形是装饰动画，不采集麦克风或系统音频。
+- **遥控器**　确定键播放或暂停。AirPlay 音乐用左右键切歌，需发送端支持。使用 DLNA 播放可跳转的音频时，左右键快退或快进。
+- **设置 → 详情**　查看应用版本、设备型号、系统版本和更新说明。
 
 ## 兼容版有哪些改进
 
@@ -37,9 +48,9 @@
 
 ## 安装与使用
 
-1. 把 [APK 安装包](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.1/LiteCast-Legacy-1.1-armv7.apk) 复制到 U 盘，插入电视，用文件管理器打开安装。
+1. 把 [APK 安装包](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.2/LiteCast-Legacy-1.2-armv7.apk) 复制到 U 盘，插入电视，用文件管理器打开安装。
 2. 将手机和电视连到同一局域网，在电视上打开「轻投 · 兼容版」。
-3. 从视频 App 的投屏列表或 iPhone 的「屏幕镜像」中选择「轻投」。轻投也支持 AirPlay 视频和音乐，播放音乐时可显示封面、歌名和当前歌词。
+3. 从视频 App 的投屏列表或 iPhone 的「屏幕镜像」中选择「轻投」。播放音乐时可直接选择轻投作为 AirPlay 音频输出。
 
 <details>
 <summary>镜像卡顿时，怎样保存日志？</summary>
@@ -50,11 +61,11 @@
 
 ## 界面参考
 
-以下截图来自原版 LiteCast。兼容版重新设计了菜单、播放控件和歌词布局。
+以下待机与视频界面截图来自原版 LiteCast，兼容版的菜单和播放控件有所调整。
 
-| 待机主页 | 视频投屏 | 音乐与歌词 |
-| --- | --- | --- |
-| ![原版待机主页](docs/screenshots/home.png) | ![原版视频播放控件](docs/screenshots/player-video.png) | ![原版音乐与歌词](docs/screenshots/player-music-lyrics.png) |
+| 待机主页 | 视频投屏 |
+| --- | --- |
+| ![原版待机主页](docs/screenshots/home.png) | ![原版视频播放控件](docs/screenshots/player-video.png) |
 
 ---
 
