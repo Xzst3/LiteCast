@@ -8,6 +8,7 @@ their own licenses. This file lists them; the GPL notice of this project does no
 
 | Project | Used for | License |
 |---|---|---|
+| [Hoax TV in Xzst3/NiSA-Launcher](https://github.com/Xzst3/NiSA-Launcher/tree/61d3fc6bb8b35eb0fccff8b4af21e9f754748b2b/hoax-tv) · NiSA Launcher copyright 2026 ybshayu | The Android 4.x edition adapts the layout, controls, cover blur, wave and stars to Kotlin. LiteCast adds four-line synchronized lyrics, a sunset illustration and playback-driven decorative animation. | GPL-3.0 |
 | [jqssun/android-airplay-server](https://github.com/jqssun/android-airplay-server) (commit `a46cca0`) | The AirPlay receiver: service, JNI bridge, audio/video pipeline, advanced settings screen. This repository continues its git history. | GPL-3.0 |
 | [小狗便利店投屏 / puppy-store-cast](https://github.com/leiz56638111-create/puppy-store-cast) | DLNA renderer: `Dlna`, `Xml`, `HttpServer`, `SsdpServer`, `MediaProbe` in `app/src/main/java/io/github/litecast/dlna/` were ported from it and modified | GPL-3.0-only |
 | [Reasno/sony-airplay-tv](https://github.com/Reasno/sony-airplay-tv) | Ideas for always-on receiving on Sony TVs (sticky service, boot start) | GPL-3.0 |

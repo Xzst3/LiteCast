@@ -1,6 +1,6 @@
 # 轻投 · Android 4.x 兼容版
 
-[下载 Android 4.x 兼容版](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.1)
+[下载 Android 4.x 兼容版](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.2)
 
 兼容版基于 LiteCast 0.3.7，使用独立的 Gradle 工程，与主应用共用协议和原生代码。两个应用可以同时安装。为避免端口冲突，建议同一台电视只开启一个接收端。
 
@@ -9,11 +9,17 @@
 | 系统 | Android 4.3 为首要目标，最低 Android 4.1（API 16）。只构建 32 位 ARMv7，不支持 Android 4.0、x86 或纯 64 位设备。 |
 | 镜像 | AirPlay H.264，复用 UxPlay、原版帧门控和原生音频。默认用 Java MediaCodec 直接向 SurfaceView 输出。支持 FFmpeg H.264 软解和 OpenGL ES 2.0 显示，保留画面比例和黑边。 |
 | 音视频 | DLNA、AirPlay URL 点播、HLS、DASH，按片源选择视频轨、音轨和文字字幕。DLNA 解析失败时有限探测格式，网络超时后间隔 1、2、4 秒尝试恢复。 |
-| 音乐 | AAC、ALAC 走原版 FFmpeg 软解，Oboe 输出。曲名、封面、进度、当前行歌词及发送端提供的 DACP 控制。在线歌词默认关闭，打开后会向歌词服务发送歌曲信息。 |
+| 音乐 | AAC、ALAC 走原版 FFmpeg 软解，Oboe 输出。曲名、封面、进度、最多四行的同步歌词及发送端提供的 DACP 控制。在线歌词默认关闭，打开后会向歌词服务发送歌曲信息。 |
 | 电视操作 | 原生 View 重建首页和播放层。支持改名、PIN、DLNA 开关、重新连接、开机待命及停止服务。 |
 | 功能限制 | 暂不支持 HEVC 镜像、定时保活、原版反馈流程和多行歌词布局。设置菜单和图形渲染也与原版有所不同。 |
 
-在乐视 X3-43（Android 4.3）上，旧版 iPhone 桌面镜像正常，横屏播放视频时硬解仍会间歇性停顿，软解画面明显落后于声音。B 站内置的 DLNA 投屏更流畅。1.1 的改动尚待实机验证。
+在乐视 X3-43（Android 4.3）上，旧版 iPhone 桌面镜像正常，横屏播放视频时硬解仍会间歇性停顿，软解画面明显落后于声音。B 站内置的 DLNA 投屏更流畅。v1.2 音乐页尚待实机验证。
+
+## 音乐与应用详情
+
+- 参考 [Hoax TV](https://github.com/Xzst3/NiSA-Launcher/tree/61d3fc6bb8b35eb0fccff8b4af21e9f754748b2b/hoax-tv) 的电视布局。播放 AirPlay 音乐或纯音频流时，背景取色自封面。没有封面时用内置插画。星光与渐变波形是装饰动画，不依赖 Poweramp，也不申请录音权限。
+- 打开「设置 → 在线歌词」并保存后，匹配成功时最多显示四行。复用原有歌词服务、时间戳和缓存，按播放位置高亮当前行。找不到匹配或未开启时收起歌词区。
+- 「设置」右上角的「详情」会显示版本号、电视型号、Android 版本和更新记录。
 
 ## 镜像解码和声音
 

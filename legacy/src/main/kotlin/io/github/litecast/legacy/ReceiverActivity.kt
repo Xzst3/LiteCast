@@ -3,6 +3,7 @@ package io.github.litecast.legacy
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.*
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
@@ -36,16 +37,13 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var quality: TextView
     private lateinit var info: TextView
     private lateinit var subtitles: TextView
-    private var activeDialog: AlertDialog? = null
+    private var activeDialog: Dialog? = null
     private lateinit var banner: TextView
     private lateinit var dock: LinearLayout
     private lateinit var now: TextView
     private lateinit var time: TextView
     private lateinit var progress: ProgressBar
-    private lateinit var music: LinearLayout
-    private lateinit var album: ImageView
-    private lateinit var song: TextView
-    private lateinit var lyric: TextView
+    private var music: ListeningPage? = null
     private lateinit var rename: TextView
     private var controlsUntil = 0L
     private var backUntil = 0L
@@ -71,6 +69,7 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
         }
         override fun onServiceDisconnected(component: ComponentName) {
             ReceiverLog.event("ui.service.disconnected")
+            removeMusic()
             service = null
             banner.text = "接收服务已断开，正在重连"
             banner.visibility = View.VISIBLE
@@ -188,20 +187,6 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
             topMargin = px(26); rightMargin = px(35)
         })
 
-        music = panel().apply {
-            gravity = Gravity.CENTER
-            setBackgroundColor(navy)
-            visibility = View.GONE
-        }
-        album = ImageView(this)
-        music.addView(album, px(170), px(170))
-        song = label("", 25).apply { gravity = Gravity.CENTER; setPadding(px(36), 0, px(36), 0) }
-        music.row(song, 77)
-        lyric = label("", 19, mint).apply { gravity = Gravity.CENTER; setPadding(px(28), 0, px(28), 0) }
-        music.row(lyric, 42)
-        music.setPadding(0, 0, 0, px(80))
-        root.addView(music, match, match)
-
         dock = panel().apply {
             visibility = View.GONE
             setBackgroundColor(0xcb0a0c0f.toInt())
@@ -247,6 +232,7 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
         activeDialog?.dismiss()
         activeDialog = null
         handler.removeCallbacks(refresh)
+        removeMusic()
         service?.let { it.attach(null); it.screen = null }
         service = null
         if (bound) unbindService(connection)
@@ -272,10 +258,17 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
         if (video.layoutParams.width != w || video.layoutParams.height != h)
             video.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
     }
+    private fun removeMusic() {
+        val page = music ?: return
+        page.stop()
+        root.removeView(page)
+        music = null
+    }
+
     internal fun render() {
         val s = service ?: return
         val idle = s.mode == Mode.IDLE
-        val audio = s.mode == Mode.MUSIC || s.isAudio
+        val audio = !idle && (s.mode == Mode.MUSIC || s.isAudio)
         if (lastMode != s.mode) {
             activeDialog?.dismiss()
             activeDialog = null
@@ -303,14 +296,16 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
             air.text = "●  AirPlay " + s.airState
             air.setTextColor(if (s.airReady) mint else muted)
         } else fitVideo()
-        music.visibility = if (audio) View.VISIBLE else View.GONE
         if (audio) {
-            if (s.cover == null) album.setImageResource(R.mipmap.lc_ic_launcher) else album.setImageBitmap(s.cover)
-            lyric.text = s.lyric()
-            song.text = listOf(s.title, s.artist).filter { it.isNotBlank() }.joinToString("  ·  ")
-        }
-        val show = !idle && s.mode != Mode.MIRROR &&
-            (audio || !s.playing || SystemClock.elapsedRealtime() < controlsUntil)
+            // Above the reusable video surface, below connection and back-button hints.
+            val page = music ?: ListeningPage(this, s).also {
+                music = it
+                root.addView(it, root.indexOfChild(dock), FrameLayout.LayoutParams(match, match))
+            }
+            page.update()
+        } else removeMusic()
+        val show = !idle && !audio && s.mode != Mode.MIRROR &&
+            (!s.playing || SystemClock.elapsedRealtime() < controlsUntil)
         val details = !idle && !audio && (show || SystemClock.elapsedRealtime() < controlsUntil)
         info.text = if (details) s.videoInfo else ""
         info.visibility = if (info.text.isEmpty()) View.GONE else View.VISIBLE
@@ -323,7 +318,7 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
         if (show) {
             now.text = s.title
             time.text = Dlna.time(s.position) + "  /  " + (if (s.duration > 0) Dlna.time(s.duration) else "直播") +
-                (if (s.mode == Mode.MUSIC) "     ←  →  上一首 / 下一首      确定  播放 / 暂停" else "     ←  →  快退 / 快进      确定  播放 / 暂停      ↓  播放选项")
+                "     ←  →  快退 / 快进      确定  播放 / 暂停      ↓  播放选项"
             progress.progress = (s.position * 1000 / s.duration.coerceAtLeast(1)).toInt().coerceIn(0, 1000)
         }
         val hint = when {
@@ -417,12 +412,22 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
                     .setNegativeButton("取消", null).show()
             }.setNegativeButton("取消", null).show()
     }
-    private fun settings() {
+    private fun settings(draft: BooleanArray? = null) {
         val s = service ?: return
-        val flags = booleanArrayOf(s.prefs.getBoolean("boot", true), s.prefs.getBoolean("pin", false),
+        val flags = draft ?: booleanArrayOf(s.prefs.getBoolean("boot", true), s.prefs.getBoolean("pin", false),
             s.prefs.getBoolean("online_match_lyrics", false), s.prefs.getBoolean("dlna", true),
             s.prefs.getBoolean("software_first", false), s.prefs.getBoolean("smooth_video", true))
-        activeDialog = AlertDialog.Builder(this).setTitle("接收设置")
+        val details = button("详情") {
+            activeDialog?.dismiss()
+            showVersion(flags)
+        }.apply { id = R.id.open_details }
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(15), px(7), px(12), px(7))
+            addView(label("接收设置", 17), LinearLayout.LayoutParams(0, px(34), 1f))
+            addView(details, LinearLayout.LayoutParams(px(78), px(34)))
+        }
+        val dialog = AlertDialog.Builder(this).setCustomTitle(header)
             .setMultiChoiceItems(arrayOf("开机自动待命", "AirPlay 需要配对码", "在线歌词（发送曲目信息到歌词服务）", "允许 DLNA 投屏",
                 "镜像优先软件解码（默认自动切换，最高 1080p）",
                 "平滑横屏镜像（硬解，增加少量延迟）"), flags) { _, i, v -> flags[i] = v }
@@ -437,6 +442,57 @@ class ReceiverActivity : Activity(), SurfaceHolder.Callback {
             }.setNegativeButton("取消", null).setNeutralButton("停止服务并退出") { _, _ ->
                 stopService(Intent(this, ReceiverService::class.java)); finish()
             }.show()
+        activeDialog = dialog
+        if (dialog.listView.id == View.NO_ID) dialog.listView.id = R.id.receiver_options
+        dialog.listView.nextFocusUpId = details.id
+        details.nextFocusDownId = dialog.listView.id
+        if (draft != null) details.requestFocus()
+    }
+
+    private fun showVersion(draft: BooleanArray) {
+        val page = Dialog(this, android.R.style.Theme_Holo_NoActionBar_Fullscreen)
+        val bg = FrameLayout(this).apply { setBackgroundColor(navy) }
+        val layout = FrameLayout(this)
+        bg.addView(layout, FrameLayout.LayoutParams(px(960), px(540), Gravity.CENTER))
+        layout.place(ImageView(this).apply { setImageResource(R.mipmap.lc_ic_launcher) }, 58, 41, 36, 36)
+        layout.place(label("轻投   /   应用详情", 17), 108, 38, 500, 40)
+        val back = button("返回设置") { page.cancel() }
+        layout.place(back, 788, 38, 114, 39)
+        layout.place(label("轻投  v" + BuildConfig.VERSION_NAME, 34).apply {
+            setTypeface(null, Typeface.BOLD)
+        }, 58, 113, 352, 56)
+        layout.place(label("Android 4.x 兼容版", 18, mint), 60, 169, 343, 32)
+        layout.place(label("Android 4.1 及以上 · 32 位 ARMv7", 14, muted), 60, 205, 345, 30)
+        layout.place(label("当前设备", 14, muted), 60, 270, 336, 23)
+        layout.place(label(Build.MODEL.orEmpty(), 19), 60, 296, 338, 32)
+        layout.place(label("Android " + Build.VERSION.RELEASE + " · API " + Build.VERSION.SDK_INT,
+            15, ink), 60, 330, 340, 30)
+        layout.place(label("版本说明", 20).apply { setTypeface(null, Typeface.BOLD) }, 438, 119, 449, 36)
+        fun note(top: Int, version: String, title: String, description: String) {
+            layout.place(label(version, 15, mint), 439, top, 68, 29)
+            layout.place(label(title, 16), 501, top, 395, 29)
+            layout.place(label(description, 14, 0xffbcc7d0.toInt()).apply {
+                setSingleLine(false)
+                gravity = Gravity.TOP
+                maxLines = 3
+                setLineSpacing(px(3).toFloat(), 1f)
+            }, 501, top + 33, 401, 71)
+        }
+        note(171, "v1.2", "音乐播放页与四行歌词",
+            "封面取色、星光波形和加粗进度条。开启「在线歌词」后，匹配成功的歌词会跟随播放进度滚动。")
+        note(278, "v1.1", "横屏镜像优化",
+            "调整视频缓冲和硬解送帧节奏，新增投屏诊断记录。")
+        note(366, "v1.0.0", "Android 4.x 适配",
+            "支持 AirPlay 镜像、音乐和 DLNA 投屏，可在电视上查看与清理日志。")
+        layout.place(label("github.com/Xzst3/LiteCast     ·     GPLv3     ·     音乐页设计参考 Hoax TV",
+            13, muted), 60, 460, 835, 34)
+        page.setContentView(bg)
+        page.setOnCancelListener {
+            if (activeDialog === page && !isFinishing && bound && service?.mode == Mode.IDLE) settings(draft)
+        }
+        activeDialog = page
+        page.show()
+        back.requestFocus()
     }
     @Suppress("DEPRECATION")
     override fun onBackPressed() {

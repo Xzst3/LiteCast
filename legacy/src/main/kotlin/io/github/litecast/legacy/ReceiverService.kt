@@ -103,10 +103,14 @@ internal class ReceiverService : Service(), AvTransport.Host {
     private var mirrorWifi: WifiManager.WifiLock? = null
     val position: Long get() {
         player?.let { return it.currentPosition.coerceAtLeast(0) }
-        if (mode != Mode.MUSIC || musicPaused || musicTotal <= 0) return musicMs
-        return (musicMs + SystemClock.elapsedRealtime() - musicStamp).coerceIn(0, musicTotal)
+        if (mode != Mode.MUSIC || musicPaused || musicStamp == 0L) return musicMs
+        val progress = (musicMs + SystemClock.elapsedRealtime() - musicStamp).coerceAtLeast(0)
+        return if (musicTotal > 0) minOf(progress, musicTotal) else progress
     }
-    fun lyric() = music.line(position)
+    val lyricLines get() = music.lines
+    val audioAdvancing get() = player?.isPlaying ?: (mode == Mode.MUSIC && !musicPaused)
+    val audioSeekable get() = player?.isCurrentMediaItemSeekable == true
+    val audioLive get() = player?.isCurrentMediaItemLive == true
     val duration get() = player?.duration?.coerceAtLeast(0) ?: musicTotal
     val playing get() = player?.playWhenReady ?: (mode == Mode.MUSIC && !musicPaused)
     private val connectivity = object : BroadcastReceiver() {
@@ -272,11 +276,14 @@ internal class ReceiverService : Service(), AvTransport.Host {
     }
     fun track(data: TrackInfo) {
         if (mode != Mode.MUSIC) return
-        if (artist != data.artist || title != data.title) musicMs = 0
-        title = data.title.ifBlank { "AirPlay 音乐" }
+        val next = data.title.ifBlank { "AirPlay 音乐" }
+        val changed = artist != data.artist || title != next
+        if (changed) musicMs = 0
+        title = next
         artist = data.artist
-        musicTotal = data.durationMs
-        music.select(data.title, artist, data.album, data.durationMs)
+        // Some senders only include duration on the initial DMAP message.
+        if (changed || data.durationMs > 0L) musicTotal = data.durationMs.coerceAtLeast(0)
+        music.select(data.title, artist, data.album, musicTotal)
         redraw()
     }
 
@@ -332,11 +339,11 @@ internal class ReceiverService : Service(), AvTransport.Host {
                     if (p !== player) return
                     ReceiverLog.event("player.tracks groups=${tracks.groups.size} mode=$mode")
                     isAudio = !tracks.containsType(C.TRACK_TYPE_VIDEO) && tracks.containsType(C.TRACK_TYPE_AUDIO)
-                    if (isAudio) refreshTrack() else music.clear()
+                    if (isAudio) refreshTrack() else { music.clear(); cover = null }
                     redraw()
                 }
                 override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
-                    if (p === player) refreshTrack()
+                    if (p === player && isAudio) { refreshTrack(); redraw() }
                 }
                 override fun onVideoSizeChanged(size: VideoSize) {
                     if (p === player && size.width > 0 && size.height > 0) {

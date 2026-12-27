@@ -13,6 +13,7 @@ internal class MusicExtras(private val context: Context, private val publish: (B
     private val artwork = DlnaArtwork(log = {})
     private var coverJob: Job? = null
     private var key: Pair<String, String>? = null
+    private var embedded: ByteArray? = null
     private val enabled = { context.getSharedPreferences("receiver", 0).getBoolean(ONLINE_LYRICS_PREF, false) }
     private val controller = LyricsController(scope, enabled) { query ->
         LyricsRepository.get(context).lookup(query, true, enabled)
@@ -20,16 +21,19 @@ internal class MusicExtras(private val context: Context, private val publish: (B
     fun select(title: String, artist: String, album: String, ms: Long) {
         controller.select(TrackQuery.from(title, artist, album, ms))
     }
-    fun line(ms: Long): String {
-        val lines = controller.result.value?.lines ?: return ""
-        return lines.getOrNull(activeLyric(lines, ms))?.text.orEmpty()
-    }
+    val lines: List<LyricLine> get() = controller.result.value?.lines.orEmpty()
+
     fun cover(uri: String, art: String, bytes: ByteArray?) {
-        if (art.isBlank() && bytes == null) return
         val next = uri to art
-        if (key == next && bytes == null) return
+        if (key == next && bytes === embedded) return
+        val hadArt = key != null
         key = next
+        embedded = bytes
         coverJob?.cancel()
+        if (art.isBlank() && bytes == null) {
+            if (hadArt) publish(null)
+            return
+        }
         coverJob = scope.launch {
             val result = runCatching { artwork.load(art, uri, bytes, preferEmbedded = true) }.getOrNull()
             if (isActive && key == next) publish(result)
@@ -39,6 +43,7 @@ internal class MusicExtras(private val context: Context, private val publish: (B
         controller.select(null)
         coverJob?.cancel()
         key = null
+        embedded = null
     }
     fun release() { scope.cancel() }
 }

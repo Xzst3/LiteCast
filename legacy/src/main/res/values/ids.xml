@@ -1,0 +1,4 @@
+<resources>
+    <item name="open_details" type="id" />
+    <item name="receiver_options" type="id" />
+</resources>

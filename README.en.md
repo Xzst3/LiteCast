@@ -6,7 +6,7 @@
 
 **AirPlay and DLNA for older TVs. Free, ad-free, and no account required.**
 
-[Download 1.1 APK (ARMv7)](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.1/LiteCast-Legacy-1.1-armv7.apk) · [Release notes and checksum](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.1) · [Android 4.x source](https://github.com/Xzst3/LiteCast/tree/compat/android-4x/legacy) · [中文说明](README.md)
+[Download 1.2 APK (ARMv7)](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.2/LiteCast-Legacy-1.2-armv7.apk) · [Release notes and checksum](https://github.com/Xzst3/LiteCast/releases/tag/legacy-v1.2) · [Android 4.x source](https://github.com/Xzst3/LiteCast/tree/compat/android-4x/legacy) · [中文说明](README.md)
 
 </div>
 
@@ -23,7 +23,18 @@ This edition adapts [LiteCast](https://github.com/Jaqennn/LiteCast) for older TV
 | Mirroring Bilibili video | Hardware playback stuttered at both 1080p30 and 1080p60. With software decoding, video lagged behind audio. |
 | Bilibili's TV button | Both sessions received a 720p stream and played more smoothly than mirroring. Other sources may offer different resolutions. |
 
-These observations are from earlier versions. The changes to frame pacing in 1.1 have yet to be verified on this TV. We have no device reports for Android 4.1 or 4.2 yet.
+These observations are from earlier versions. The v1.2 music player has not been verified on a TV. We have no device reports for Android 4.1 or 4.2 yet.
+
+## Music player
+
+![Four-line lyrics in the v1.2 design preview](docs/screenshots/litecast-music-v1.2.png)
+
+*Design preview with sample art and lyrics. Availability depends on the sender's metadata and matching lyrics.*
+
+- **Synced lyrics** show up to four lines and highlight the current one. Enable 在线歌词 in 设置 and save to send track information to the lyrics service. This option is off by default.
+- **Album art** sets the background colors. A sunset illustration appears when the sender provides no cover. Stars and waves are decorative animations that require no audio capture.
+- **Remote** controls play or pause with OK. Left and Right request a track change on supported AirPlay senders or seek in supported DLNA audio streams.
+- **Settings → Details** (设置 → 详情) lists the app version, device model, Android version and release notes.
 
 ## Changes for older TVs
 
@@ -37,9 +48,9 @@ These observations are from earlier versions. The changes to frame pacing in 1.1
 
 ## Install and cast
 
-1. Copy the [APK](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.1/LiteCast-Legacy-1.1-armv7.apk) to a USB drive, plug it into the TV and open the file in the TV's file manager.
+1. Copy the [APK](https://github.com/Xzst3/LiteCast/releases/download/legacy-v1.2/LiteCast-Legacy-1.2-armv7.apk) to a USB drive, plug it into the TV and open the file in the TV's file manager.
 2. Connect the phone and TV to the same local network and open **轻投 · 兼容版** on the TV.
-3. Choose **轻投** in your video app's cast menu or in iPhone Screen Mirroring. LiteCast also receives AirPlay video and music. During music playback, it can show album art, track titles and the current lyric line.
+3. Choose **轻投** in your video app's cast menu or in iPhone Screen Mirroring. LiteCast also receives AirPlay video and music. For music, choose the TV as the AirPlay audio output.
 
 <details>
 <summary>How do I capture a mirroring problem?</summary>
@@ -50,11 +61,11 @@ Press Menu on the remote when the problem occurs. End mirroring, choose 日志�
 
 ## Interface preview
 
-These screenshots come from the original LiteCast app. This edition uses different menus, playback controls and lyrics layout.
+These home and video screenshots come from the original LiteCast app. This edition uses different menus and controls.
 
-| Home | Video | Music and lyrics |
-| --- | --- | --- |
-| ![Original home screen](docs/screenshots/home.png) | ![Original video controls](docs/screenshots/en-player-video.png) | ![Original music player](docs/screenshots/player-music-lyrics.png) |
+| Home | Video |
+| --- | --- |
+| ![Original home screen](docs/screenshots/home.png) | ![Original video controls](docs/screenshots/en-player-video.png) |
 
 ---
 

@@ -172,6 +172,8 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
         mirrorId = 0
         videoId = 0
         audioId = 0
+        pending = null
+        pendingArt = null
         owner.main.removeCallbacks(audioPoll)
         useHandle { Bridge.nativeServerAudioStop(it); Bridge.nativeDisconnectClients(it) }
     }
@@ -251,6 +253,10 @@ internal class LegacyAirPlay(private val owner: ReceiverService, private val lin
         ui { pending = track; owner.track(track) }
     }
     override fun onCoverArt(data: ByteArray) {
+        if (data.isEmpty()) {
+            ui { pendingArt = null; if (owner.mode == Mode.MUSIC) { owner.cover = null; owner.redraw() } }
+            return
+        }
         if (data.size > 4 * 1024 * 1024) return
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(data, 0, data.size, opts)
